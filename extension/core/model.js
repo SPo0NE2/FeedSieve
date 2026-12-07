@@ -399,11 +399,11 @@ export function normalizeSettings(input = {}) {
       : [...DEFAULT_PROMOTION_CATEGORIES],
     authorQuota: Math.round(bound(input.authorQuota, 0, 0, 100)),
     metadata: {
-      enabled: metaInput.enabled === true,
+      enabled: metaInput.enabled !== false,
       networkIntercept: metaInput.networkIntercept !== false,
       preFilterNetwork: metaInput.preFilterNetwork === true,
-      maxPerPage: Math.round(bound(metaInput.maxPerPage, 60, 10, 200)),
-      delayMs: Math.round(bound(metaInput.delayMs, 350, 150, 2000))
+      maxPerPage: Math.round(bound(metaInput.maxPerPage, 80, 10, 200)),
+      delayMs: Math.round(bound(metaInput.delayMs, 30, 0, 2000))
     }
   };
 }

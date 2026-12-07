@@ -2,12 +2,12 @@ import { PROMOTION_CATEGORIES } from "./catalog.js";
 import { NearDuplicateIndex } from "./similarity.js";
 import {
   prepareItem, compileRuleset, evaluateCompiledRule,
-  compiledRuleNeedsTags, passesFilters
+  compiledRuleNeedsMetadata, compiledRuleNeedsTags, passesFilters
 } from "./compiler.js";
 
 export { normalizeTitle, normalizePhrase, parseDuration, parseCompactNumber, extractEpisodeMarker } from "./text.js";
-export { titleSimilarity, buildSimilarityProfile } from "./similarity.js";
-export { musicCompilationEvidence, adPromotionEvidence, clickbaitMarketingEvidence } from "./heuristics.js";
+export { titleSimilarity, buildSimilarityProfile, detectTitleTemplates, TEMPLATE_LABELS } from "./similarity.js";
+export { musicCompilationEvidence, adPromotionEvidence, clickbaitMarketingEvidence, longRecapSpamEvidence } from "./heuristics.js";
 export { compileRuleset, prepareItem } from "./compiler.js";
 
 function findBestBucketMatch(prepared, bucket) {
@@ -62,30 +62,35 @@ function findBestBucketMatch(prepared, bucket) {
     }
   }
 
-  // Inverted top-gram index for pure similarity-sample rules
+  // Inverted top-gram + structural-template index for pure similarity-sample rules
   if (bucket.samplePostings.size > 0) {
     const profile = prepared.getSimProfile();
+    const candidates = new Set();
+
+    if (profile.templates?.length) {
+      for (let i = 0; i < profile.templates.length; i += 1) {
+        const list = bucket.samplePostings.get(profile.templates[i]);
+        if (!list) continue;
+        for (let j = 0; j < list.length; j += 1) candidates.add(list[j]);
+      }
+    }
+
     if (profile.topGrams.length > 0) {
-      const minHits = profile.topGrams.length >= 6 ? 2 : 1;
-      const hitCounts = new Map();
       for (let i = 0; i < profile.topGrams.length; i += 1) {
         const list = bucket.samplePostings.get(profile.topGrams[i]);
         if (!list) continue;
-        for (let j = 0; j < list.length; j += 1) {
-          const compiled = list[j];
-          hitCounts.set(compiled, (hitCounts.get(compiled) || 0) + 1);
-        }
+        for (let j = 0; j < list.length; j += 1) candidates.add(list[j]);
       }
-      for (const [compiled, hits] of hitCounts) {
-        if (hits < minHits) continue;
-        if (best && (compiled.priority < best.priority || (compiled.priority === best.priority && compiled.order > best.order))) {
-          continue;
-        }
-        const reason = evaluateCompiledRule(prepared, compiled);
-        if (reason) {
-          best = compiled;
-          bestReason = reason;
-        }
+    }
+
+    for (const compiled of candidates) {
+      if (best && (compiled.priority < best.priority || (compiled.priority === best.priority && compiled.order > best.order))) {
+        continue;
+      }
+      const reason = evaluateCompiledRule(prepared, compiled);
+      if (reason) {
+        best = compiled;
+        bestReason = reason;
       }
     }
   }
@@ -137,6 +142,9 @@ function findAllQuotaMatches(prepared, bucket) {
   }
   if (bucket.samplePostings.size > 0) {
     const profile = prepared.getSimProfile();
+    for (let i = 0; i < (profile.templates?.length || 0); i += 1) {
+      scanList(bucket.samplePostings.get(profile.templates[i]));
+    }
     for (let i = 0; i < profile.topGrams.length; i += 1) {
       scanList(bucket.samplePostings.get(profile.topGrams[i]));
     }
@@ -167,11 +175,11 @@ export function evaluateItem(item, stateOrCompiled, now = Date.now()) {
  */
 export function needsMetadata(item, stateOrCompiled, temporaryAllowed = new Set(), now = Date.now()) {
   const ruleset = stateOrCompiled?.buckets ? stateOrCompiled : compileRuleset(stateOrCompiled, now);
-  if (!ruleset.settings.enabled || !ruleset.settings.metadata?.enabled || !ruleset.hasTagRules) return false;
+  if (!ruleset.settings.enabled || !ruleset.settings.metadata?.enabled || (!ruleset.hasTagRules && !ruleset.hasPartitionRules)) return false;
   if (temporaryAllowed.has(item.key)) return false;
 
   const prepared = item?.raw ? item : prepareItem(item, now);
-  if (prepared.isPromotion || prepared.tagsReady || !/^(?:BV[a-zA-Z0-9]{10}|av\d+)$/u.test(prepared.canonicalId)) {
+  if (prepared.isPromotion || !/^(?:BV[a-zA-Z0-9]{10}|av\d+)$/u.test(prepared.canonicalId)) {
     return false;
   }
 
@@ -182,6 +190,18 @@ export function needsMetadata(item, stateOrCompiled, temporaryAllowed = new Set(
   }
   return ruleset.tagAwareAllow.some(c => compiledRuleNeedsTags(prepared, c))
     || ruleset.tagAwareOther.some(c => compiledRuleNeedsTags(prepared, c));
+}
+
+function collectMetaRequirement(prepared, rules) {
+  let needTags = false;
+  let needZone = false;
+  for (let i = 0; i < rules.length; i += 1) {
+    const req = compiledRuleNeedsMetadata(prepared, rules[i]);
+    if (req.needTags) needTags = true;
+    if (req.needZone) needZone = true;
+    if (needTags && needZone) break;
+  }
+  return { needTags, needZone };
 }
 
 /**
@@ -201,10 +221,15 @@ export function evaluateFeedDetailed(items, stateOrCompiled, temporaryAllowed = 
   const hasQuotaRules = ruleset.buckets.quota.general.length > 0 || ruleset.buckets.quota.indexedCount > 0;
   const quotaCounts = hasQuotaRules ? new Map() : null;
   const authorCounts = settings.authorQuota > 0 ? new Map() : null;
-  const wantMetadata = Boolean(settings.enabled && settings.metadata?.enabled && ruleset.hasTagRules);
+  const wantMetadata = Boolean(settings.enabled && settings.metadata?.enabled && (ruleset.hasTagRules || ruleset.hasPartitionRules));
 
   const results = new Array(items.length);
   const metadataCandidates = [];
+  const pushMetaCandidate = (item, req) => {
+    if (req.needTags || req.needZone) {
+      metadataCandidates.push({ ...item, __needTags: req.needTags, __needZone: req.needZone });
+    }
+  };
   let blockedCount = 0;
   let allowedCount = 0;
   let dedupedCount = 0;
@@ -232,9 +257,9 @@ export function evaluateFeedDetailed(items, stateOrCompiled, temporaryAllowed = 
     if (blocked) {
       blockedCount += 1;
       results[i] = blocked;
-      // Still queue metadata if a tag-based ALLOW rule might rescue this blocked item
-      if (wantMetadata && ruleset.tagAwareAllow.some(c => compiledRuleNeedsTags(prepared, c))) {
-        metadataCandidates.push(item);
+      // Still queue metadata if a tag/zone-based ALLOW rule might rescue this blocked item
+      if (wantMetadata && ruleset.tagAwareAllow.length) {
+        pushMetaCandidate(item, collectMetaRequirement(prepared, ruleset.tagAwareAllow));
       }
       continue;
     }
@@ -252,8 +277,8 @@ export function evaluateFeedDetailed(items, stateOrCompiled, temporaryAllowed = 
         ruleName: `特殊推荐 · ${PROMOTION_CATEGORIES[promoHit]}`,
         reason: `特殊推荐类型：${PROMOTION_CATEGORIES[promoHit]}`
       };
-      if (wantMetadata && ruleset.tagAwareAllow.some(c => compiledRuleNeedsTags(prepared, c))) {
-        metadataCandidates.push(item);
+      if (wantMetadata && ruleset.tagAwareAllow.length) {
+        pushMetaCandidate(item, collectMetaRequirement(prepared, ruleset.tagAwareAllow));
       }
       continue;
     }
@@ -270,6 +295,9 @@ export function evaluateFeedDetailed(items, stateOrCompiled, temporaryAllowed = 
           ruleName: "同页去重",
           reason: dup.reason
         };
+        if (wantMetadata && ruleset.tagAwareAllow.length) {
+          pushMetaCandidate(item, collectMetaRequirement(prepared, ruleset.tagAwareAllow));
+        }
         continue;
       }
     }
@@ -293,6 +321,9 @@ export function evaluateFeedDetailed(items, stateOrCompiled, temporaryAllowed = 
           ruleName: exhausted.name,
           reason: `内容配额：当前页面已保留 ${exhausted.limit} 条匹配推荐`
         };
+        if (wantMetadata && ruleset.tagAwareAllow.length) {
+          pushMetaCandidate(item, collectMetaRequirement(prepared, ruleset.tagAwareAllow));
+        }
         continue;
       }
     }
@@ -309,6 +340,9 @@ export function evaluateFeedDetailed(items, stateOrCompiled, temporaryAllowed = 
         ruleName: "同 UP 主配额",
         reason: `同 UP 主配额：当前页面已保留 ${settings.authorQuota} 条来自「${prepared.authorName || prepared.authorId}」的推荐`
       };
+      if (wantMetadata && ruleset.tagAwareAllow.length) {
+        pushMetaCandidate(item, collectMetaRequirement(prepared, ruleset.tagAwareAllow));
+      }
       continue;
     }
 
@@ -324,12 +358,14 @@ export function evaluateFeedDetailed(items, stateOrCompiled, temporaryAllowed = 
     }
     if (dedupeIndex) dedupeIndex.add(prepared);
 
-    // Collect metadata candidate if any tag-aware rule could act on this kept item
-    if (wantMetadata && (
-      ruleset.tagAwareOther.some(c => compiledRuleNeedsTags(prepared, c))
-      || ruleset.tagAwareAllow.some(c => compiledRuleNeedsTags(prepared, c))
-    )) {
-      metadataCandidates.push(item);
+    // Collect metadata candidate with exact per-field requirement (needTags / needZone)
+    if (wantMetadata) {
+      const reqAllow = ruleset.tagAwareAllow.length ? collectMetaRequirement(prepared, ruleset.tagAwareAllow) : { needTags: false, needZone: false };
+      const reqOther = ruleset.tagAwareOther.length ? collectMetaRequirement(prepared, ruleset.tagAwareOther) : { needTags: false, needZone: false };
+      pushMetaCandidate(item, {
+        needTags: reqAllow.needTags || reqOther.needTags,
+        needZone: reqAllow.needZone || reqOther.needZone
+      });
     }
 
     results[i] = { action: "keep", reason: "" };
@@ -339,6 +375,7 @@ export function evaluateFeedDetailed(items, stateOrCompiled, temporaryAllowed = 
   return {
     results,
     metadataCandidates,
+    hasPartitionRules: ruleset.hasPartitionRules,
     stats: {
       elapsedMs: Math.round((t1 - t0) * 100) / 100,
       scannedItems: items.length,

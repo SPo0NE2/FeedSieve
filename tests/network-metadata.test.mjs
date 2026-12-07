@@ -116,6 +116,8 @@ await test("MetadataLoader：跨页 session 缓存命中零请求 + 风控立即
 
   const loader = createMetadataLoader({
     delay: 1,
+    concurrency: 1,
+    useSessionStorage: false,
     onChange: () => { changeCalls += 1; },
     readRemoteCache: async ids => Object.fromEntries(ids.filter(id => remoteStore[id]).map(id => [id, remoteStore[id]])),
     writeRemoteCache: async batch => Object.assign(remoteStore, batch),
@@ -179,6 +181,82 @@ await test("首页 rcmd 缺失 tname 时通过 tid 自动还原官方分区，�
   const meta = await loader.fetchVideoMeta("BV6666666666");
   assert.equal(meta.tname, "翻唱");
   assert.deepEqual(meta.tags, ["歌单", "emo"]);
+});
+
+await test("并发元数据加载池：12 条首页视频（含标签 + 分区双接口）200ms 内完成加载", async () => {
+  const t0 = performance.now();
+  const loader = createMetadataLoader({
+    delay: 0,
+    concurrency: 6,
+    useSessionStorage: false,
+    onChange: () => {},
+    fetch: async url => {
+      await new Promise(r => setTimeout(r, 35));
+      if (url.includes("/x/web-interface/view?")) {
+        return { ok: true, status: 200, async json() { return { code: 0, data: { tid: 130, tname: "音乐综合" } }; } };
+      }
+      return { ok: true, status: 200, async json() { return { code: 0, data: [{ tag_name: "歌单" }] }; } };
+    }
+  });
+  const items = Array.from({ length: 12 }, (_, i) => ({
+    videoId: `BV70000000${String(i).padStart(2, "0")}`,
+    isPromotion: false,
+    tname: "",
+    tags: [],
+    tagsReady: false
+  }));
+  loader.scheduleLookup(items, true, { needPartition: true });
+  // Wait for both parallel waves (6 + 6 at ~35ms each = ~70-90ms total!)
+  for (let wait = 0; wait < 25; wait += 1) {
+    const check = loader.cached(items, true);
+    if (check.every(x => x.tagsReady && x.tname === "音乐综合")) break;
+    await new Promise(r => setTimeout(r, 10));
+  }
+  const elapsed = performance.now() - t0;
+  const enriched = loader.cached(items, true);
+  assert.ok(enriched.every(x => x.tagsReady && x.tname === "音乐综合"), "12 条视频应全部补齐标签与分区");
+  assert.ok(elapsed < 200, `期望 12 条并发拉取耗时 < 200ms，实际 ${Math.round(elapsed)}ms`);
+});
+
+await test("GPT 审查回归：标签 500 失败不丢弃成功的 /view 分区，且不污染 tagsReady 缓存；复杂放行规则自动禁用网络预删", async () => {
+  const remoteWrites = {};
+  const loader = createMetadataLoader({
+    delay: 0,
+    concurrency: 2,
+    useSessionStorage: false,
+    onChange: () => {},
+    writeRemoteCache: async batch => Object.assign(remoteWrites, batch),
+    fetch: async url => {
+      if (url.includes("/x/web-interface/view?")) {
+        return { ok: true, status: 200, async json() { return { code: 0, data: { tid: 267, tname: "AI音乐" } }; } };
+      }
+      return { ok: false, status: 500, async json() { return { code: -500 }; } };
+    }
+  });
+
+  const item = { videoId: "BV9000000001", isPromotion: false, tname: "", tags: [], tagsReady: false, __needTags: true, __needZone: true };
+  loader.scheduleLookup([item], true);
+  await new Promise(r => setTimeout(r, 80));
+  const after = loader.cached([item], true)[0];
+  assert.equal(after.tname, "AI音乐");
+  assert.equal(after.tagsReady, false);
+
+  // fetchVideoMeta when tags fails must still return tname and NOT mark tagsReady=true
+  const meta = await loader.fetchVideoMeta("BV9000000002");
+  assert.equal(meta.tname, "AI音乐");
+  assert.equal(loader.cached([{ videoId: "BV9000000002", tags: [], tagsReady: false }], true)[0].tagsReady, false);
+
+  // Complex keyword allow rule must disable network preFilter so bridge cannot strip rescuable cards
+  const base = defaultState();
+  const withComplexAllow = validateState({
+    ...base,
+    settings: { ...base.settings, displayMode: "collapse", metadata: { ...base.settings.metadata, preFilterNetwork: true } },
+    rules: [
+      validateRule({ id: "allow-kw", name: "放行硬核", action: "allow", match: { text: { terms: ["硬核"] } } }),
+      validateRule({ id: "block-up", name: "封UP", action: "block", match: { authors: { uids: ["1001"] } } })
+    ]
+  });
+  assert.equal(buildBridgeConfig(withComplexAllow).preFilter, false);
 });
 
 console.log(`\n${passed} network & metadata tests passed.`);

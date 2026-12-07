@@ -174,4 +174,27 @@ await test("CONSOLIDATE_RULES 安全合并同类零散规则且不破坏配置�
   assert.ok(restored.rules.some(r => r.id === "u2"));
 });
 
+await test("TOGGLE_QUICK_TAG 原子增删并发安全，并自动开启元数据补全与提速旧 delayMs", async () => {
+  const base = defaultState();
+  const legacy = validateState({
+    ...base,
+    settings: { ...base.settings, metadata: { ...base.settings.metadata, enabled: false, delayMs: 350 } }
+  });
+  let backing = { state: legacy };
+  const fakeStorage = {
+    async get(key) { return { [key]: backing[key] ? structuredClone(backing[key]) : undefined }; },
+    async set(patch) { Object.assign(backing, structuredClone(patch)); }
+  };
+  const store = createStateStore(fakeStorage);
+  await Promise.all([
+    store.execute({ type: "TOGGLE_QUICK_TAG", token: "音乐" }),
+    store.execute({ type: "TOGGLE_QUICK_TAG", token: "舞蹈" })
+  ]);
+  const next = await store.read();
+  const quickRule = next.rules.find(r => r.id === "quick-zones-tags");
+  assert.deepEqual(quickRule.match.tags.include, ["音乐", "舞蹈"]);
+  assert.equal(next.settings.metadata.enabled, true);
+  assert.equal(next.settings.metadata.delayMs, 30);
+});
+
 console.log(`\n${passed} migration & state tests passed.`);

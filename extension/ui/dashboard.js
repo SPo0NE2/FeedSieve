@@ -334,60 +334,22 @@ function getActiveBlockedTagTokens() {
 async function toggleQuickZoneOrTag(token, isZone = false) {
   const norm = canonicalZoneToken(token);
   const existingRule = state.rules.find(r => r.id === QUICK_ZONE_RULE_ID);
-  const existingList = existingRule?.match?.tags?.include ? [...existingRule.match.tags.include] : [];
-  const idx = existingList.findIndex(t => canonicalZoneToken(t) === norm);
+  const inQuickRule = Boolean(existingRule?.match?.tags?.include?.some(t => canonicalZoneToken(t) === norm));
 
-  if (idx >= 0) {
-    existingList.splice(idx, 1);
-    if (existingList.length === 0) {
-      setState(await request("DELETE_RULE", { id: QUICK_ZONE_RULE_ID }));
-    } else {
-      const updated = validateRule({
-        ...existingRule,
-        enabled: true,
-        match: { tags: { include: existingList, mode: "any" } }
-      });
-      setState(await request("SAVE_RULE", { rule: updated }));
-    }
-    showNotice(`已取消屏蔽「${token}」。`);
-    return;
-  }
-
-  // If already blocked by another custom rule, navigate to rules tab with search
-  const activeTokens = getActiveBlockedTagTokens();
-  if (activeTokens.has(norm)) {
+  if (!inQuickRule && getActiveBlockedTagTokens().has(norm)) {
     showNotice(`「${token}」已在其他自定义规则中生效，请在「规则库」中调整。`);
     return;
   }
 
-  existingList.push(token);
-  const nextRule = validateRule({
-    id: QUICK_ZONE_RULE_ID,
-    name: existingRule?.name || "B 站分区 / 标签快捷屏蔽",
-    enabled: true,
-    action: "block",
-    matchMode: "any",
-    match: { tags: { include: existingList, mode: "any" } }
-  });
-  let nextState = await request("SAVE_RULE", { rule: nextRule });
-
-  // Automatically enable public tag API when user clicks a non-zone tag (or if desired)
-  let autoEnabledTagApi = false;
-  if (!isZone && !isKnownBilibiliZone(token) && !nextState.settings.metadata?.enabled) {
-    nextState = await request("PATCH_SETTINGS", {
-      patch: { metadata: { ...nextState.settings.metadata, enabled: true } }
-    });
-    autoEnabledTagApi = true;
+  const res = await request("TOGGLE_QUICK_TAG", { ruleId: QUICK_ZONE_RULE_ID, token });
+  setState(res.state);
+  if (res.action === "removed") {
+    showNotice(`已取消屏蔽「${token}」。`);
+  } else if (res.autoEnabledMeta) {
+    showNotice(`已一键屏蔽${isZone ? " B 站分区" : "标签"}「${token}」，并自动开启标签/分区补全。`);
+  } else {
+    showNotice(isZone ? `已一键屏蔽 B 站分区「${token}」。` : `已一键屏蔽标签「${token}」。`);
   }
-
-  setState(nextState);
-  showNotice(
-    autoEnabledTagApi
-      ? `已屏蔽标签「${token}」，并自动开启公开标签 API 补全。`
-      : isZone
-        ? `已一键屏蔽 B 站分区「${token}」。`
-        : `已一键屏蔽标签「${token}」。`
-  );
 }
 
 function renderZonePicker() {

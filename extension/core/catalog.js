@@ -1,4 +1,4 @@
-export const APP_VERSION = "2.1.0";
+export const APP_VERSION = "2.2.0";
 export const SCHEMA_VERSION = 2;
 export const PROTOCOL_VERSION = 2;
 
@@ -31,6 +31,7 @@ export const PROMOTION_CATEGORIES = Object.freeze({
   manga: "漫画",
   course: "课堂",
   variety: "综艺",
+  match: "赛事",
   live: "直播",
   ad: "广告与商单",
   vertical: "竖屏推荐"
@@ -44,6 +45,7 @@ export const DEFAULT_PROMOTION_CATEGORIES = Object.freeze([
   "documentary",
   "manga",
   "course",
+  "match",
   "ad"
 ]);
 
@@ -59,6 +61,10 @@ export const HEURISTICS = Object.freeze({
   "clickbait-marketing": {
     label: "营销号 / 震惊体 / 低质盘点",
     description: "识别典型震惊体、情绪夸张诱导标题与模板化营销号，自动排除科普/教程/官方新闻。"
+  },
+  "long-recap-spam": {
+    label: "超长多季合集 / AI 漫剧 / 爽文解说",
+    description: "识别【1-2季】【1-3季】等 1-10 小时爽文/AI 漫剧/动态漫超长合集，排除公开课、比赛与纪录片。"
   }
 });
 

@@ -1,7 +1,14 @@
 import { cleanText, normalizeTitle, normalizePhrase } from "./text.js";
 import { isInParentZone } from "./bilibili-zones.js";
 
-const MUSIC_EXCLUDED_RE = /(乐理|解析|分析|解读|教学|教程|学唱|电影|小说|书评|读书|影视|电视剧|解说|讲解|游戏|通关|实况|攻略|试吃|测评|开箱|纪录片|脱口秀|相声|评书|有声书|演奏教程|编曲教程|混音教程|演唱会|音乐会|交响乐|专场演出|vlog)/iu;
+// Strict title-level exclusions for genuine lessons, analysis, game walkthroughs, reviews, and live concerts.
+const MUSIC_TITLE_EXCLUDED_RE = /(乐理|和弦|解析|分析|解读|教学|教程|学唱|电影解说|影视解说|书评|读书|解说|讲解|通关|实况|攻略|试吃|测评|开箱|纪录片|脱口秀|相声|评书|有声书|演奏教程|编曲教程|混音教程|演唱会|音乐会|交响乐|专场演出|vlog)/iu;
+
+// Strict tag-level exclusions ONLY (never bare "电影/影视/电视剧/游戏/小说", which music playlists commonly tag as "影视金曲/电影原声/游戏BGM"!)
+const MUSIC_TAG_EXCLUDED_RE = /^(?:乐理|音乐教学|乐器教学|吉他教学|钢琴教学|声乐教学|编曲教程|混音教程|影视解说|电影解说|游戏实况|游戏攻略|有声书|读书分享|书评|美食测评)$/iu;
+
+// Exclusion for track-list titles (`《歌1》《歌2》《歌3》...`) — only exclude actual book/movie lists.
+const TRACKLIST_EXCLUDED_RE = /(书评|书单|读书|小说推荐|电影盘点|影视盘点|剧单|好剧推荐|必看电影)/u;
 
 // Direct unambiguous music-compilation phrases in title
 const MUSIC_EXPLICIT_PHRASE_RE = /(歌单|音乐合集|歌曲合集|老歌合集|热歌合集|金曲合集|情歌合集|纯音乐合集|古风音乐合集|emo合集|emo音乐|音乐串烧|歌曲串烧|热门音乐|宝藏.{0,6}音乐|音乐连播|循环歌单|九宫格音乐|车载音乐|无损音乐|无损歌单|听歌合集|bgm合集|助眠音乐|学习音乐|纯音乐.{0,4}合集|音乐.{0,4}合集|精选歌单|古风歌单|伤感歌单|深夜歌单)/iu;
@@ -17,18 +24,17 @@ const MUSIC_STRONG_BRACKET_RE = /[【\[（(]\s*(?:emo|深夜emo|伤感emo|hi-?re
 // Medium bracketed playlist wrapper tags (need supporting signal: duration + quote/author/music-word)
 const MUSIC_MEDIUM_BRACKET_RE = /[【\[（(]\s*(?:深夜|治愈|循环|自用|日推|精选|重制版|沉浸式|宝藏[^\s】\]）)]{0,8}|听歌|怀旧|经典|私人歌单|循环向)\s*[】\]）)]/iu;
 
-// Quoted poetic/mood sentence very characteristic of Bilibili emo / Hi-Res / gufeng playlists:
-// e.g. “淤青是不会消失的 我偶尔摸摸膝盖还是会痛” / “天冷了，又到了听罗生门的季节”
+// Quoted poetic/mood sentence very characteristic of Bilibili emo / Hi-Res / gufeng playlists
 const QUOTED_MOOD_RE = /[“"「『][^”"」』]{4,60}[”"」』]?/u;
 
 // Duration phrasing inside title: e.g. "45分钟", "1小时", "30首"
 const DURATION_WORD_RE = /\d+\s*(?:分钟|小时|首)/u;
 
-// Music-aggregator UP channel names (e.g. 精选Music, 清越音乐, 音符杂货店, 心蓝BGM, 茉莉歌单)
-const MUSIC_AUTHOR_RE = /(歌单|音乐|music|bgm|电台|\bfm\b|音符|听歌|旋律|唱片|乐库|曲库|点歌|留声|听风|曲社|音悦|乐坊|音乐馆|单曲循环)/iu;
+// Music-aggregator UP channel names (e.g. 精选Music, 清越音乐, 音符杂货店, 心蓝BGM, 茉莉歌单, 肥兔音乐吧)
+const MUSIC_AUTHOR_RE = /(歌单|音乐|music|bgm|电台|\bfm\b|音符|听歌|旋律|唱片|乐库|曲库|点歌|留声|听风|曲社|音悦|乐坊|音乐馆|音乐吧|单曲循环)/iu;
 const AUTHOR_EXCLUDED_RE = /(游戏|解说|科普|美食|测评|电影|影视|官方|工作室|新闻|教育|课堂|考研|编程|数码)/iu;
 
-const COMPILATION_TAG_RE = /^(?:精选|推荐|每日|日推|宝藏|超长|超超长|超超超长|长|emo|车载|怀旧|经典|古风|深夜|伤感|助眠|无损)?歌单$|^(?:音乐|歌曲|老歌|金曲|音乐精选|纯音乐|热歌|emo|古风)合集$|^(?:歌曲|音乐|dj)?串烧$|^(?:九)?宫格音乐$|^音乐连播$|^音乐合集$/iu;
+const COMPILATION_TAG_RE = /^(?:精选|推荐|每日|日推|宝藏|超长|超超长|超超超长|长|emo|车载|怀旧|经典|古风|深夜|伤感|助眠|无损)?歌单$|^(?:音乐|歌曲|老歌|金曲|音乐精选|纯音乐|热歌|emo|古风)合集$|^(?:歌曲|音乐|dj)?串烧$|^(?:九)?宫格音乐$|^音乐连播$|^音乐合集$|^纯享歌单$/iu;
 
 const AD_REASON_RE = /(创作推广|商业推广|品牌推广|广告|赞助|推广)/u;
 
@@ -38,15 +44,20 @@ const CLICKBAIT_STRONG_RE = /(震惊|万万没想到|全网疯传|紧急通知|�
 const CLICKBAIT_PATTERN_RE = /(?:一口气看完.{0,12}盘点|盘点.{0,12}(?:最惨|最离谱|最恶心|十大|八大)|为什么.{0,12}(?:没人|不敢|彻底)|这才是.{0,10}真相)/u;
 const CLICKBAIT_AUTHOR_RE = /(盘点|说事|观察室|微资讯|热点|揭秘|有料|娱评|八卦|猛料)/u;
 
+// Long multi-season AI comic / novel / donghua recap spam (supports full-width digits/dashes via normalizePhrase)
+const RECAP_EXCLUDED_RE = /(公开课|课程|教程|教学|讲座|发布会|比赛|赛事|回放|纪录片|访谈|播客|有声书原著|实况|通关|全流程)/iu;
+const SEASON_RANGE_RE = /(?:[【\[（(]\s*(?:第?\s*\d+\s*[-~～–—至到]\s*\d+\s*[季部集话期]|全\s*\d+\s*[季集话]|第[一二三四五六七八九十]+季全|合集全|超长纯享)\s*[】\]）)]|(?:^|\s)第?\s*\d+\s*[-~～–—至到]\s*\d+\s*[季部]\s*[【\[（(])/u;
+const SHUANGWEN_CUE_RE = /(觉醒|诡异|怪谈|系统|重生|穿越|无敌|天赋|机甲|修仙|宗门|末世|爽文|漫剧|沙雕动画|有声漫画|动态漫|纸扎|虫祖|装备栏|一口气看完)/u;
+const RECAP_TAG_RE = /^(?:小说推文|沙雕动画|动态漫|ai动画|ai漫剧|漫剧|爽文|动漫解说|漫画解说|一口气看完)$/iu;
+
 /**
  * Extracts closed `《...》` track titles plus any trailing truncated `《...` left by
  * Bilibili's 2-line card ellipsis truncation.
  */
-function extractTrackListStats(rawTitle) {
+export function extractTrackListStats(rawTitle) {
   const source = String(rawTitle || "");
   const closed = [...source.matchAll(/《([^》]{1,30})》/gu)];
   const withoutClosed = source.replace(/《[^》]{1,30}》/gu, "");
-  // Handle truncated trailing track like `《雅俗共赏...` or `《虚...`
   const truncatedMatch = withoutClosed.match(/《([^》]{1,30})(?:\.{2,3}|…)?\s*$/u);
   const trackCount = closed.length + (truncatedMatch ? 1 : 0);
   const listedLength = closed.reduce((total, m) => total + normalizeTitle(m[1]).length, 0)
@@ -60,8 +71,8 @@ function extractTrackListStats(rawTitle) {
 
 /**
  * Multi-signal detector for Bilibili long music compilations, emo / Hi-Res / gufeng
- * playlists, song medleys, and music-aggregator channels WITHOUT requiring tag API calls.
- * Excludes music lessons, theory analysis, game walkthroughs, film reviews, and live streams.
+ * playlists, song medleys, and music-aggregator channels WITHOUT requiring tag API calls,
+ * and NEVER falsely unblocked by incidental "影视/电影/游戏" tags.
  */
 export function musicCompilationEvidence(item) {
   if (item.category === "live" || String(item.videoId || "").startsWith("live:")) return null;
@@ -70,8 +81,6 @@ export function musicCompilationEvidence(item) {
   const authorName = normalizePhrase(item.authorName || "");
   const tags = Array.isArray(item.tags) ? item.tags.slice(0, 30).map(tag => normalizePhrase(cleanText(tag, 100))) : [];
   const tname = normalizePhrase(item.tname || "");
-
-  if (MUSIC_EXCLUDED_RE.test(title) || tags.some(tag => MUSIC_EXCLUDED_RE.test(tag))) return null;
 
   const duration = Number.isFinite(item.duration) ? item.duration : null;
   const unknownDuration = duration === null;
@@ -86,17 +95,22 @@ export function musicCompilationEvidence(item) {
   const hasStrongBracket = MUSIC_STRONG_BRACKET_RE.test(rawTitle);
   const hasMediumBracket = MUSIC_MEDIUM_BRACKET_RE.test(rawTitle);
 
-  // 1. Explicit compilation tags (when tags are already available)
+  // 1. Track list `《...》《...》` (checked BEFORE tag exclusions so spam tags like "影视金曲" NEVER unblock a pure tracklist!)
+  const { trackCount, listedLength, outsideLen } = extractTrackListStats(rawTitle);
+  const mostlyList = trackCount >= 3 && (outsideLen <= Math.max(20, listedLength * 0.85) || trackCount >= 4);
+  if (mostlyList && !TRACKLIST_EXCLUDED_RE.test(title) && (long8m || unknownDuration || hasMusicAuthor)) {
+    return `${trackCount} 首书名号曲目连排${long8m ? " + 长时长" : ""}，疑似长歌单`;
+  }
+
+  // Strict title/tag exclusion guard (only genuine lessons, walkthroughs, commentary — NOT bare "影视/电影/游戏" tags!)
+  if (MUSIC_TITLE_EXCLUDED_RE.test(title) || tags.some(tag => MUSIC_TAG_EXCLUDED_RE.test(normalizeTitle(tag)))) {
+    return null;
+  }
+
+  // 2. Explicit compilation tags (when tags are available)
   const compilationTags = tags.filter(tag => COMPILATION_TAG_RE.test(normalizeTitle(tag)));
   if (compilationTags.length && (long8m || unknownDuration || hasMusicAuthor)) {
     return `公开标签：${compilationTags.join("、")}${long8m ? " + 长时长" : ""}，疑似歌曲合集`;
-  }
-
-  // 2. Track list `《...》《...》` (truncation-safe for Bilibili 2-line homepage cards)
-  const { trackCount, listedLength, outsideLen } = extractTrackListStats(rawTitle);
-  const mostlyList = trackCount >= 3 && (outsideLen <= Math.max(20, listedLength * 0.85) || trackCount >= 4);
-  if (mostlyList && (long8m || unknownDuration || hasMusicAuthor)) {
-    return `${trackCount} 首书名号曲目连排${long8m ? " + 长时长" : ""}，疑似长歌单`;
   }
 
   // 3. Explicit unambiguous compilation phrase (歌单 / 音乐合集 / 热门音乐 / 宝藏古风音乐 / emo音乐)
@@ -140,7 +154,7 @@ export function musicCompilationEvidence(item) {
 
 export function musicCompilationNeedsTags(item) {
   if (item.category === "live" || String(item.videoId || "").startsWith("live:")) return false;
-  return Number.isFinite(item.duration) && item.duration >= 600 && !musicCompilationEvidence(item);
+  return Number.isFinite(item.duration) && item.duration >= 480 && !musicCompilationEvidence(item);
 }
 
 /**
@@ -184,17 +198,53 @@ export function clickbaitMarketingEvidence(item) {
   return null;
 }
 
+/**
+ * Detects multi-hour multi-season AI comic / novel / shuangwen recap spam
+ * (e.g. "【1-2季】首席诡异...", "【1-3季】天赋骨...", "1-2季【一拳众生平】...").
+ */
+export function longRecapSpamEvidence(item) {
+  if (item.category === "live" || String(item.videoId || "").startsWith("live:")) return null;
+  const rawTitle = String(item.title || "");
+  const title = normalizePhrase(rawTitle);
+  if (!title || RECAP_EXCLUDED_RE.test(title)) return null;
+
+  const duration = Number.isFinite(item.duration) ? item.duration : null;
+  const tags = Array.isArray(item.tags) ? item.tags.slice(0, 30).map(t => normalizeTitle(cleanText(t, 100))) : [];
+  const seasonHit = title.match(SEASON_RANGE_RE) || rawTitle.match(SEASON_RANGE_RE);
+  const shuangwenHit = title.match(SHUANGWEN_CUE_RE);
+  const recapTagHit = tags.find(t => RECAP_TAG_RE.test(t));
+
+  if (seasonHit && (duration === null || duration >= 2400)) {
+    return `多季超长合集模板「${seasonHit[0].trim()}」${duration >= 3600 ? `（${Math.round(duration / 3600 * 10) / 10} 小时）` : ""}`;
+  }
+  if (recapTagHit && (duration === null || duration >= 1800)) {
+    return `漫剧/推文标签「${recapTagHit}」+ 超长合集`;
+  }
+  if (duration !== null && duration >= 7200 && shuangwenHit) {
+    return `2 小时以上爽文/漫剧特征「${shuangwenHit[0]}」`;
+  }
+  return null;
+}
+
 export const HEURISTIC_EVALUATORS = Object.freeze({
   "music-compilation": {
     match: musicCompilationEvidence,
-    needsTags: musicCompilationNeedsTags
+    needsTags: musicCompilationNeedsTags,
+    needsZone: item => Number.isFinite(item.duration) && item.duration >= 900 && !item.tname && !musicCompilationEvidence(item)
   },
   "ad-promotion": {
     match: adPromotionEvidence,
-    needsTags: () => false
+    needsTags: () => false,
+    needsZone: () => false
   },
   "clickbait-marketing": {
     match: clickbaitMarketingEvidence,
-    needsTags: () => false
+    needsTags: () => false,
+    needsZone: () => false
+  },
+  "long-recap-spam": {
+    match: longRecapSpamEvidence,
+    needsTags: item => Number.isFinite(item.duration) && item.duration >= 1800 && !longRecapSpamEvidence(item),
+    needsZone: () => false
   }
 });

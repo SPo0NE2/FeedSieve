@@ -85,6 +85,7 @@
     if (raw.goto === "ogv" || raw.goto === "bangumi") return "bangumi";
     if (raw.goto === "cheese") return "course";
     if (raw.goto === "manga") return "manga";
+    if (raw.goto === "match" || raw.goto === "esports" || bi?.card_type === "match") return "match";
     return "";
   }
 
@@ -138,11 +139,11 @@
     return null;
   }
 
-  function processPayload(api, json) {
+  function processPayload(api, json, harvestOnly = false) {
     if (!json || typeof json !== "object" || json.code !== 0 || !json.data) return { modified: false, json };
     const harvested = [];
     const preFiltered = [];
-    const canPreFilter = config.preFilter && config.scopes[api.scope] && (api.kind === "home-rcmd" || api.kind === "popular" || api.kind === "related");
+    const canPreFilter = !harvestOnly && config.preFilter && config.enabled && config.scopes[api.scope] && (api.kind === "home-rcmd" || api.kind === "popular" || api.kind === "related");
 
     const filterArray = arr => {
       if (!Array.isArray(arr)) return arr;
@@ -217,20 +218,26 @@
       if (!api || (!config.harvest && !config.preFilter)) {
         return nativeFetch.apply(this, arguments);
       }
-      return nativeFetch.apply(this, arguments).then(async response => {
+      return nativeFetch.apply(this, arguments).then(response => {
         try {
           if (!response || !response.ok) return response;
           const ct = response.headers.get("content-type") || "";
           if (!ct.includes("application/json")) return response;
           const clone = response.clone();
-          const json = await clone.json();
-          const { modified, json: nextJson } = processPayload(api, json);
-          if (!modified) return response;
-          return new Response(JSON.stringify(nextJson), {
-            status: response.status,
-            statusText: response.statusText,
-            headers: response.headers
-          });
+          // Harvest-only fast path: return the original response immediately (0ms added latency!)
+          if (!config.preFilter || !config.enabled) {
+            void clone.json().then(json => processPayload(api, json, true)).catch(() => {});
+            return response;
+          }
+          return clone.json().then(json => {
+            const { modified, json: nextJson } = processPayload(api, json, false);
+            if (!modified) return response;
+            return new Response(JSON.stringify(nextJson), {
+              status: response.status,
+              statusText: response.statusText,
+              headers: response.headers
+            });
+          }).catch(() => response);
         } catch {
           return response;
         }
@@ -251,10 +258,49 @@
         try {
           if (this.status !== 200 || (this.responseType && this.responseType !== "text" && this.responseType !== "json")) return;
           const json = this.responseType === "json" ? this.response : JSON.parse(this.responseText);
-          processPayload(this.__fsApi, json);
+          processPayload(this.__fsApi, json, true);
         } catch {}
       });
     }
     return nativeSend.apply(this, arguments);
   };
+
+  // Harvest initial SSR card metadata from window.__INITIAL_STATE__ (0 extra requests!)
+  function harvestInitialState() {
+    try {
+      if (!config.harvest) return;
+      const init = window.__INITIAL_STATE__;
+      if (!init || typeof init !== "object") return;
+      const scope = window.location.hostname === "search.bilibili.com"
+        ? "search"
+        : window.location.pathname.startsWith("/video/")
+          ? "related"
+          : window.location.pathname.startsWith("/v/popular")
+            ? "popular"
+            : "home";
+      const candidates = [];
+      const collectArr = arr => {
+        if (!Array.isArray(arr)) return;
+        for (let i = 0; i < arr.length && candidates.length < 150; i += 1) {
+          const item = extractItem(arr[i], scope);
+          if (item) candidates.push(item);
+        }
+      };
+      collectArr(init.related);
+      collectArr(init.recommendList);
+      collectArr(init.popularList);
+      collectArr(init.rankList);
+      collectArr(init.feedData?.item);
+      collectArr(init.rcmdData?.item);
+      if (candidates.length) {
+        window.postMessage({ __feedsieve: "NET_META", version: 2, items: candidates }, ORIGIN);
+      }
+    } catch {}
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", harvestInitialState, { once: true });
+  } else {
+    harvestInitialState();
+  }
 })();

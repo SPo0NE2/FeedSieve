@@ -392,7 +392,11 @@ export function createView() {
   function notify(message, undo) {
     clearTimeout(toastTimer);
     toast.replaceChildren(element("span", message));
-    if (undo) toast.append(button("撤销", undo));
+    if (typeof undo === "function") {
+      toast.append(button("撤销", undo));
+    } else if (undo && typeof undo.onClick === "function") {
+      toast.append(button(undo.label || "撤销", undo.onClick));
+    }
     toast.hidden = false;
     toastTimer = setTimeout(() => { toast.hidden = true; }, 10000);
   }
@@ -417,5 +421,5 @@ export function createView() {
     const bounds = dialog.getBoundingClientRect();
     if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) closeDialog();
   });
-  return { host, shadow, launcher, dialog, body, element, button, notify, showError, openDialog, closeDialog };
+  return { host, shadow, launcher, dialog, body, element, button, notify, showError, showDialogError: showError, openDialog, closeDialog };
 }

@@ -21,7 +21,10 @@ export const BILIBILI_ZONES = Object.freeze([
       { tid: 194, name: "电音" },
       { tid: 30, name: "VOCALOID·UTAU" },
       { tid: 243, name: "音乐教学" },
-      { tid: 244, name: "乐评盘点" }
+      { tid: 244, name: "乐评盘点" },
+      { tid: 265, name: "音乐粉丝饭拍" },
+      { tid: 266, name: "电台" },
+      { tid: 267, name: "AI音乐" }
     ]
   },
   {
@@ -202,8 +205,8 @@ export const POPULAR_TAG_GROUPS = Object.freeze([
     tags: ["歌单", "emo", "音乐合集", "古风", "Hi-Res", "无损音质", "纯音乐", "伤感", "翻唱", "DJ", "车载音乐", "BGM"]
   },
   {
-    group: "切片、搬运与盘点",
-    tags: ["直播切片", "切片", "录播", "搬运", "合集", "盘点", "混剪", "二创"]
+    group: "切片、漫剧与搬运盘点",
+    tags: ["直播切片", "切片", "录播", "搬运", "合集", "盘点", "小说推文", "AI动画", "漫剧", "沙雕动画", "爽文", "动态漫"]
   },
   {
     group: "情感、鸡汤与泛娱乐",
@@ -228,6 +231,20 @@ export const SCENARIO_PACKS = Object.freeze([
         heuristics: ["music-compilation"],
         authors: { patterns: ["歌单", "音乐馆", "/精选music|音乐合集|bgm$/i"] },
         tags: { include: ["歌单", "音乐合集", "九宫格音乐", "emo歌单"], mode: "any" }
+      }
+    }
+  },
+  {
+    id: "pack-long-recap",
+    name: "超长多季合集 / AI 漫剧 / 爽文解说",
+    desc: "拦截【1-2季】【1-3季】等 1-10 小时 AI 漫剧、动态漫、小说推文与爽文解说合集。",
+    rule: {
+      name: "屏蔽多季漫剧 / 爽文超长合集",
+      action: "block",
+      matchMode: "any",
+      match: {
+        heuristics: ["long-recap-spam"],
+        tags: { include: ["小说推文", "AI动画", "漫剧", "沙雕动画", "动态漫", "爽文"], mode: "any" }
       }
     }
   },

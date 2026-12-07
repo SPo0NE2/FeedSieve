@@ -80,7 +80,10 @@ export function createActivity(chrome) {
       const stored = (await sessions.get(TAG_CACHE_KEY))[TAG_CACHE_KEY] || {};
       const out = {};
       for (const id of videoIds.slice(0, 300)) {
-        if (Object.hasOwn(stored, id)) out[id] = stored[id].tags;
+        if (Object.hasOwn(stored, id)) {
+          const rec = stored[id];
+          out[id] = rec.tname ? { tags: rec.tags || [], tname: rec.tname } : (rec.tags || []);
+        }
       }
       return out;
     },
@@ -90,9 +93,15 @@ export function createActivity(chrome) {
         if (!entries || typeof entries !== "object") return null;
         const stored = (await sessions.get(TAG_CACHE_KEY))[TAG_CACHE_KEY] || {};
         const now = Date.now();
-        for (const [id, tags] of Object.entries(entries)) {
-          if (!/^(?:BV[a-zA-Z0-9]{10}|av\d+)$/u.test(id) || !Array.isArray(tags)) continue;
-          stored[id] = { tags: tags.slice(0, 30), ts: now };
+        for (const [id, payload] of Object.entries(entries)) {
+          if (!/^(?:BV[a-zA-Z0-9]{10}|av\d+)$/u.test(id)) continue;
+          if (Array.isArray(payload)) {
+            stored[id] = { tags: payload.slice(0, 30), tname: stored[id]?.tname || "", ts: now };
+          } else if (payload && typeof payload === "object") {
+            const tags = Array.isArray(payload.tags) ? payload.tags.slice(0, 30) : (stored[id]?.tags || []);
+            const tname = typeof payload.tname === "string" && payload.tname ? payload.tname.slice(0, 60) : (stored[id]?.tname || "");
+            stored[id] = { tags, tname, ts: now };
+          }
         }
         const keys = Object.keys(stored);
         if (keys.length > MAX_TAG_CACHE_ENTRIES) {

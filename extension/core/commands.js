@@ -1,4 +1,5 @@
-import { defaultState, validateState, validateRule, normalizeSettings, MAX_RULES, PROMOTION_CATEGORIES } from "./model.js";
+import { defaultState, validateState, validateRule, normalizeSettings, MAX_RULES, MAX_TERMS, PROMOTION_CATEGORIES } from "./model.js";
+import { canonicalZoneToken } from "./bilibili-zones.js";
 import {
   mergeRules, operateRules, restoreRules, reviseRules,
   restoreRuleRevisions, removeExpiredRules, appendGroupSamples, undoSavedRule, consolidateRules
@@ -73,6 +74,62 @@ const handlers = {
   DELETE_RULE: (state, command) => {
     state.rules = state.rules.filter(rule => rule.id !== command.id);
     return { state };
+  },
+  TOGGLE_QUICK_TAG: (state, command) => {
+    const token = String(command.token || "").trim();
+    const norm = canonicalZoneToken(token);
+    if (!norm) throw new Error("分区或标签不能为空。");
+    const ruleId = String(command.ruleId || "quick-zones-tags");
+    const idx = state.rules.findIndex(r => r.id === ruleId);
+    const existingRule = idx >= 0 ? state.rules[idx] : null;
+    const list = existingRule?.match?.tags?.include ? [...existingRule.match.tags.include] : [];
+    const pos = list.findIndex(t => canonicalZoneToken(t) === norm);
+
+    if (pos >= 0) {
+      list.splice(pos, 1);
+      if (list.length === 0) {
+        state.rules = state.rules.filter(r => r.id !== ruleId);
+      } else {
+        state.rules[idx] = validateRule({
+          ...existingRule,
+          enabled: true,
+          match: { tags: { include: list, mode: "any" } }
+        });
+      }
+      return { state, action: "removed", autoEnabledMeta: false };
+    }
+
+    if (list.length >= MAX_TERMS) {
+      throw new Error(`快捷分区/标签屏蔽已达上限（${MAX_TERMS} 项），请通过「新建规则」拆分为独立规则。`);
+    }
+    list.push(token);
+    const nextRule = validateRule({
+      id: ruleId,
+      name: existingRule?.name || "B 站分区 / 标签快捷屏蔽",
+      enabled: true,
+      action: "block",
+      matchMode: "any",
+      match: { tags: { include: list, mode: "any" } }
+    });
+    if (idx >= 0) state.rules[idx] = nextRule;
+    else {
+      if (state.rules.length >= MAX_RULES) throw new Error(`最多支持 ${MAX_RULES} 条规则。`);
+      state.rules.push(nextRule);
+    }
+
+    let autoEnabledMeta = false;
+    if (!state.settings.metadata.enabled || state.settings.metadata.delayMs >= 150) {
+      autoEnabledMeta = !state.settings.metadata.enabled;
+      state.settings = normalizeSettings({
+        ...state.settings,
+        metadata: {
+          ...state.settings.metadata,
+          enabled: true,
+          delayMs: state.settings.metadata.delayMs >= 150 ? 30 : state.settings.metadata.delayMs
+        }
+      });
+    }
+    return { state, action: "added", autoEnabledMeta };
   }
 };
 

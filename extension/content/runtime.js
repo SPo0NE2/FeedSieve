@@ -19,7 +19,7 @@ export function createPageRuntime({ adapter, scan, publish, routeChanged, onErro
   const events = [];
 
   const observe = () => {
-    const root = document.body || document.documentElement;
+    const root = document.documentElement || document.body;
     if (root && observer) {
       observer.observe(root, {
         subtree: true,
@@ -116,6 +116,7 @@ export function createPageRuntime({ adapter, scan, publish, routeChanged, onErro
       });
       listen(window, "popstate", schedule);
       listen(window, "pageshow", schedule);
+      listen(document, "DOMContentLoaded", schedule);
       listen(document, "visibilitychange", () => { if (!document.hidden) schedule(); });
       routeTimer = setInterval(() => {
         if (previousUrl !== window.location.href) schedule();

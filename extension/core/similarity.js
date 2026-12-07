@@ -20,6 +20,59 @@ const STOP_GRAMS = new Set([
 
 const LATIN_TOKEN_RE = /[a-z][a-z0-9_+#.-]{1,24}/gu;
 
+const TEMPLATE_TRACK_LIST_RE = /《[^》]{1,30}》/gu;
+const TEMPLATE_TRUNC_TRACK_RE = /《([^》]{1,30})(?:\.{2,3}|…)?\s*$/u;
+const TEMPLATE_SEASON_RANGE_RE = /(?:[【\[（(]\s*(?:第?\s*\d+\s*[-~～–—至到]\s*\d+\s*[季部集话期]|全\s*\d+\s*[季集话]|第[一二三四五六七八九十]+季全)\s*[】\]）)]|(?:^|\s)第?\s*\d+\s*[-~～–—至到]\s*\d+\s*[季部]\s*[【\[（(])/u;
+const TEMPLATE_AUDIO_QUOTE_BRACKET_RE = /[【\[（(]\s*(?:emo|深夜emo|hi-?res|hires|无损|flac|古风|伤感|深夜|治愈|失眠|助眠|纯音乐|轻音乐|歌单|宝藏[^\s】\]）)]{0,8}|[^\s】\]）)]{1,6}(?:歌单|音乐|emo))\s*[】\]）)]/iu;
+const TEMPLATE_QUOTE_RE = /[“"「『][^”"」』]{4,60}[”"」』]?/u;
+
+export const TEMPLATE_LABELS = Object.freeze({
+  "__tpl:track-list": "曲目连排歌单模板（《…》《…》）",
+  "__tpl:season-range": "多季/多集超长合集模板（【1-N季】）",
+  "__tpl:audio-quote": "氛围歌单金句模板（【emo/Hi-Res/古风】“…”）"
+});
+
+const TEMPLATE_SCORES = Object.freeze({
+  "__tpl:track-list": 0.9,
+  "__tpl:season-range": 0.86,
+  "__tpl:audio-quote": 0.85
+});
+
+/**
+ * Extracts high-precision structural title templates so user-created "屏蔽相似标题" rules
+ * can match sibling videos of the exact same spam template even with 0 overlapping words.
+ */
+export function detectTitleTemplates(rawTitle) {
+  const source = String(rawTitle || "");
+  if (!source) return [];
+  const normalized = normalizePhrase(source);
+  const found = [];
+
+  // 1. Track list template: 3+ `《...》` (including truncated trailing `《...`)
+  const closed = source.match(TEMPLATE_TRACK_LIST_RE) || [];
+  const rest = source.replace(TEMPLATE_TRACK_LIST_RE, "");
+  const hasTrunc = TEMPLATE_TRUNC_TRACK_RE.test(rest);
+  const trackCount = closed.length + (hasTrunc ? 1 : 0);
+  if (trackCount >= 3) {
+    const cleanRest = hasTrunc ? rest.replace(TEMPLATE_TRUNC_TRACK_RE, "") : rest;
+    if (normalizeTitle(cleanRest).length <= 20 || trackCount >= 4) {
+      found.push("__tpl:track-list");
+    }
+  }
+
+  // 2. Multi-season / multi-episode recap template: handles full-width digits & en/em dashes via normalized phrase
+  if (TEMPLATE_SEASON_RANGE_RE.test(normalized) || TEMPLATE_SEASON_RANGE_RE.test(source)) {
+    found.push("__tpl:season-range");
+  }
+
+  // 3. Bracketed mood/audio playlist + quoted sentence: 【emo】“...”, 【Hi-Res】“...”
+  if (TEMPLATE_AUDIO_QUOTE_BRACKET_RE.test(source) && TEMPLATE_QUOTE_RE.test(source)) {
+    found.push("__tpl:audio-quote");
+  }
+
+  return found;
+}
+
 /**
  * Removes high-frequency Bilibili boilerplate wrappers while preserving core subject matter.
  * Falls back to the full normalized title if stripping leaves fewer than 4 characters.
@@ -84,16 +137,19 @@ export function buildSimilarityProfile(title) {
   }
 
   // Pick top discriminative grams for fast inverted-index candidate retrieval
+  // Keep up to 48 grams (and full bigrams via indexGrams) so long 80-100 char titles never miss posting candidates
   const topGrams = [];
   if (gramWeights.size > 0) {
     const entries = [...gramWeights.entries()]
       .filter(([g]) => !STOP_GRAMS.has(g))
       .sort((a, b) => b[1] - a[1] || (b[0].length - a[0].length));
-    const cap = Math.min(entries.length, 16);
+    const cap = Math.min(entries.length, 48);
     for (let i = 0; i < cap; i += 1) {
       topGrams.push(entries[i][0]);
     }
   }
+
+  const templates = detectTitleTemplates(title);
 
   return {
     fullCompact,
@@ -102,27 +158,46 @@ export function buildSimilarityProfile(title) {
     totalWeight,
     gramWeights,
     tokens,
-    topGrams
+    topGrams,
+    templates
   };
 }
 
 /**
  * Computes weighted hybrid similarity in [0, 1] between two precomputed profiles.
  * Uses O(1) mathematical upper-bound pruning when `minThreshold > 0`.
+ * When `options.allowTemplate === true` (user-created similar-title sample rules),
+ * matching a high-precision structural template (e.g., track-list or 【1-2季】 recap)
+ * also catches same-kind sibling titles with zero character overlap.
  */
-export function profileSimilarity(a, b, minThreshold = 0) {
-  if (!a || !b || !a.len || !b.len) return 0;
+export function profileSimilarity(a, b, minThreshold = 0, options = null) {
+  if (!a || !b) return 0;
+
+  let templateSim = 0;
+  if (options?.allowTemplate && a.templates?.length && b.templates?.length) {
+    const duration = Number.isFinite(options?.duration) ? options.duration : null;
+    for (let i = 0; i < a.templates.length; i += 1) {
+      const tpl = a.templates[i];
+      if (!b.templates.includes(tpl)) continue;
+      // Guard season-range template against short (<20min) comedy/highlight clips
+      if (tpl === "__tpl:season-range" && duration !== null && duration < 1200) continue;
+      const s = TEMPLATE_SCORES[tpl] || 0.85;
+      if (s > templateSim) templateSim = s;
+    }
+  }
+
+  if (!a.len || !b.len) return templateSim;
   if (a.fullCompact === b.fullCompact || (a.coreCompact.length >= 6 && a.coreCompact === b.coreCompact)) {
     return 1;
   }
-  if (!a.totalWeight || !b.totalWeight) return 0;
+  if (!a.totalWeight || !b.totalWeight) return templateSim;
 
   // Mathematical upper bound for weighted Dice: 2 * min(wA, wB) / (wA + wB)
   // Allow tiny headroom (0.9) for token Jaccard blend when Latin tokens exist.
   const maxDice = (2 * Math.min(a.totalWeight, b.totalWeight)) / (a.totalWeight + b.totalWeight);
   const hasTokenBlend = a.tokens.size > 0 && b.tokens.size > 0;
   const maxPossible = hasTokenBlend ? maxDice * 0.82 + 0.18 : maxDice;
-  if (minThreshold > 0 && maxPossible < minThreshold) return 0;
+  if (minThreshold > 0 && maxPossible < minThreshold) return templateSim;
 
   // Iterate over the smaller map for O(min(|A|, |B|))
   const [smaller, larger] = a.gramWeights.size <= b.gramWeights.size
@@ -140,7 +215,7 @@ export function profileSimilarity(a, b, minThreshold = 0) {
   const weightedDice = (2 * sharedWeight) / (a.totalWeight + b.totalWeight);
 
   if (!hasTokenBlend) {
-    return weightedDice;
+    return Math.max(weightedDice, templateSim);
   }
 
   let sharedTokens = 0;
@@ -153,14 +228,14 @@ export function profileSimilarity(a, b, minThreshold = 0) {
   const unionTokens = a.tokens.size + b.tokens.size - sharedTokens;
   const tokenJaccard = unionTokens > 0 ? sharedTokens / unionTokens : 0;
 
-  return weightedDice * 0.82 + tokenJaccard * 0.18;
+  return Math.max(weightedDice * 0.82 + tokenJaccard * 0.18, templateSim);
 }
 
 /**
  * Convenience function for one-off title similarity comparison.
  */
-export function titleSimilarity(first, second, minThreshold = 0) {
-  return profileSimilarity(buildSimilarityProfile(first), buildSimilarityProfile(second), minThreshold);
+export function titleSimilarity(first, second, minThreshold = 0, options = null) {
+  return profileSimilarity(buildSimilarityProfile(first), buildSimilarityProfile(second), minThreshold, options);
 }
 
 /**

@@ -26,6 +26,9 @@ const CATEGORY_ICONS = {
   documentary: "documentary",
   manga: "manga",
   cheese: "course",
+  match: "match",
+  esports: "match",
+  game_match: "match",
   live: "live"
 };
 
@@ -39,7 +42,8 @@ function text(element) {
 }
 
 function promotionCategory(card) {
-  const label = text(card.querySelector(".badge .floor-title, .media-card-content-head-title-tag"));
+  const rawLabel = text(card.querySelector(".badge .floor-title, .media-card-content-head-title-tag, .floor-title, .badge"));
+  const label = rawLabel.replace(/^[^\p{L}\p{N}]+/u, "").trim();
   if (PROMO_LABEL_TO_KEY.has(label)) return PROMO_LABEL_TO_KEY.get(label);
   const icon = card.querySelector('.badge [id^="channel-icon-"]')?.id?.slice("channel-icon-".length);
   return CATEGORY_ICONS[icon] || "";
@@ -79,15 +83,17 @@ function extractRcmdReason(card) {
 const extractionCache = new WeakMap();
 
 function quickFingerprint(card, scope) {
-  const primaryLink = card.querySelector("a[href]");
+  const primaryLink = card.querySelector('a[href*="/video/"], a[href*="live.bilibili.com/"], a[href*="cm.bilibili.com"], a[href]');
   const href = primaryLink?.getAttribute("href") || "";
   const titleEl = card.querySelector(".bili-video-card__info--tit, .bili-live-card__info--tit, .info-container .title, .video-name, .info .title, h3, a.title");
   const titleSig = titleEl?.getAttribute("title") || titleEl?.textContent?.slice(0, 64) || "";
   const durEl = card.querySelector('.bili-video-card__stats__duration, .bili-video-card__stats--duration, span[class*="duration"], .duration, .length');
   const durSig = durEl?.textContent?.trim() || "";
+  const spaceLink = card.querySelector('a[href*="space.bilibili.com/"]');
+  const authorHref = spaceLink?.getAttribute("href") || "";
   const authorEl = card.querySelector(".bili-video-card__info--author, .bili-live-card__info--author, .up-name__text, .up-name, .upname .name");
   const authorSig = authorEl?.textContent?.trim().slice(0, 24) || "";
-  return `${scope}\0${href}\0${titleSig}\0${durSig}\0${authorSig}`;
+  return `${scope}\0${href}\0${titleSig}\0${durSig}\0${authorHref}\0${authorSig}`;
 }
 
 function extractFresh(card, scope) {
@@ -203,11 +209,11 @@ function extractFresh(card, scope) {
 function extractCached(card, scope) {
   const fp = quickFingerprint(card, scope);
   const cached = extractionCache.get(card);
-  if (cached && cached.fp === fp && cached.item?.root?.isConnected) {
+  if (cached && cached.fp === fp && cached.parent === card.parentElement && cached.item?.root?.isConnected) {
     return cached.item;
   }
   const item = extractFresh(card, scope);
-  if (item) extractionCache.set(card, { fp, item });
+  if (item) extractionCache.set(card, { fp, parent: card.parentElement, item });
   else extractionCache.delete(card);
   return item;
 }

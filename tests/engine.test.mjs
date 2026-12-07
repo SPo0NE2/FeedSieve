@@ -242,4 +242,98 @@ test("B 站大分区自动覆盖子分区 + 营销号震惊体识别器", () => 
   assert.equal(res[4].action, "keep");
 });
 
+test("带影视/电影/游戏等伴生标签的长歌单不被误排除 + 相似标题规则自动命中同类模板（【1-N季】/曲目连排）", () => {
+  // 1. Music compilations with incidental 影视/电影/游戏 tags MUST still be blocked by preset-music
+  const def = defaultState();
+  const taggedCompilations = [
+    { key: "t1", site: "bilibili", scope: "home", videoId: "BV4000000001", title: "《黄昏》《关不上的窗》《青花》《冬天的秘密》《寂寞沙洲冷》《我的心太乱》...", authorName: "一只幸运的肥兔子", duration: 2888, tags: ["影视金曲", "电视剧", "怀旧"], tagsReady: true },
+    { key: "t2", site: "bilibili", scope: "home", videoId: "BV4000000002", title: "《探故知》《落了白》《西楼别序》《莫问归期》《虞兮叹》《春不晚》《关山酒...", authorName: "小小菜心c", duration: 2183, tags: ["古风", "游戏", "小说推文"], tagsReady: true },
+    { key: "t3", site: "bilibili", scope: "home", videoId: "BV4000000003", title: "《如愿》《大鱼》《一路生花》《你的答案》《追光者》《云与海》《落在生命里...", authorName: "肥兔音乐吧", duration: 2465, tags: ["电影", "影视原声", "大鱼海棠"], tagsReady: true },
+    { key: "t4", site: "bilibili", scope: "home", videoId: "BV4000000004", title: "《等一分钟》《白狐》《秋天不回来》《求...", authorName: "音乐君", duration: 2660, tags: ["影视", "老歌"], tagsReady: true }
+  ];
+  const compRes = evaluateFeed(taggedCompilations, def);
+  taggedCompilations.forEach((item, i) => {
+    assert.equal(compRes[i].action, "block", `伴生影视/游戏标签不应解除歌单拦截：${item.title}`);
+  });
+
+  // 2. Blocking ONE 【1-2季】 or ONE 《...》《...》 title via "相似标题" MUST catch ALL same-template siblings in O(1)
+  const simState = makeState([
+    { id: "sim-season", name: "相似多季合集", action: "block", match: { samples: { positive: ["【1-2季】首席诡异在纸扎店里来了个"], threshold: 0.72 } } },
+    { id: "sim-songs", name: "相似歌单", action: "block", match: { samples: { positive: ["《黄昏》《关不上的窗》《青花》《冬天的秘密》"], threshold: 0.72 } } }
+  ]);
+  const siblingItems = [
+    { key: "s1", site: "bilibili", scope: "home", videoId: "BV5000000001", title: "【1-2季】天才机甲师：不死虫祖", duration: 14658 },
+    { key: "s2", site: "bilibili", scope: "home", videoId: "BV5000000002", title: "1-2季【一拳众生平】规则怪谈降临，十八岁的唐刚觉醒众生平等能力", duration: 16280 },
+    { key: "s3", site: "bilibili", scope: "home", videoId: "BV5000000003", title: "【1-3季】天赋骨被夺走以后十倍装备栏觉", duration: 33432 },
+    { key: "s4", site: "bilibili", scope: "home", videoId: "BV5000000004", title: "《探故知》《落了白》《西楼别序》《莫问归期》...", duration: 2183 },
+    { key: "s5", site: "bilibili", scope: "home", videoId: "BV5000000005", title: "红警山顶之巅有座铁塔！可控制天气，触发闪电风暴！", duration: 772 },
+    { key: "s6", site: "bilibili", scope: "home", videoId: "BV5000000006", title: "波比vs老黑对线教学", duration: 344 }
+  ];
+  const simRes = evaluateFeed(siblingItems, simState);
+  assert.equal(simRes[0].action, "block");
+  assert.equal(simRes[1].action, "block");
+  assert.equal(simRes[2].action, "block");
+  assert.equal(simRes[3].action, "block");
+  assert.equal(simRes[4].action, "keep");
+  assert.equal(simRes[5].action, "keep");
+
+  // 3. Dedicated long-recap-spam heuristic catches multi-hour 【1-N季】 spam while keeping normal videos
+  const recapState = makeState([
+    { id: "recap", name: "超长多季漫剧", action: "block", match: { heuristics: ["long-recap-spam"] } }
+  ]);
+  const recapRes = evaluateFeed(siblingItems, recapState);
+  assert.equal(recapRes[0].action, "block");
+  assert.equal(recapRes[1].action, "block");
+  assert.equal(recapRes[2].action, "block");
+  assert.equal(recapRes[4].action, "keep");
+  assert.equal(recapRes[5].action, "keep");
+});
+
+test("GPT 审查回归：tagsReady=true 仍补查缺失分区 + 97字长标题不漏召回 + 全角多季与2分钟短片区分 + 新音乐子区", () => {
+  // 1. tagsReady=true + tname="" MUST still collect needZone candidate for partition rule
+  const zoneState = makeState([
+    { id: "z-music", name: "屏蔽音乐区", action: "block", match: { tags: { include: ["音乐"], mode: "any" } } }
+  ]);
+  const det = evaluateFeedDetailed([
+    { key: "p1", site: "bilibili", scope: "home", videoId: "BV8000000001", title: "普通标题", tags: ["日常"], tagsReady: true, tname: "" },
+    { key: "p2", site: "bilibili", scope: "home", videoId: "BV8000000002", title: "AI翻唱", tname: "AI音乐" },
+    { key: "p3", site: "bilibili", scope: "home", videoId: "BV8000000003", title: "演唱会饭拍", tname: "音乐粉丝饭拍" },
+    { key: "p4", site: "bilibili", scope: "home", videoId: "BV8000000004", title: "晚安电台", tname: "电台" }
+  ], zoneState);
+  assert.equal(det.metadataCandidates.length, 1);
+  assert.equal(det.metadataCandidates[0].__needZone, true);
+  assert.equal(det.results[1].action, "block");
+  assert.equal(det.results[2].action, "block");
+  assert.equal(det.results[3].action, "block");
+
+  // 2. Long 97-char title with swapped 16-char prefix MUST match sample rule (not dropped by Top-16 gram cutoff)
+  const sharedTail = "从零构建分布式共识算法工程实践与高并发状态机复制性能优化深度剖析记录全过程解析讲义总结资料篇";
+  const sampleTitle = `甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳${sharedTail}`;
+  const targetTitle = `一二三四五六七八九十百千万亿兆京${sharedTail}`;
+  const longSimState = makeState([
+    { id: "long-sim", name: "长标题相似", action: "block", match: { samples: { positive: [sampleTitle], threshold: 0.72 } } }
+  ]);
+  assert.equal(evaluateFeed([{ key: "l1", site: "bilibili", scope: "home", videoId: "BV8000000005", title: targetTitle }], longSimState)[0].action, "block");
+
+  // 3. Full-width 【第１－３季】 & en-dash 【第1–3季】 match, while 2-min comedy highlight is NOT false-positived
+  const tplState = makeState([
+    { id: "tpl-s", name: "多季样本", action: "block", match: { samples: { positive: ["【1-2季】首席诡异在纸扎店里来了个"], threshold: 0.72 } } }
+  ]);
+  const tplRes = evaluateFeed([
+    { key: "fw1", site: "bilibili", scope: "home", videoId: "BV8000000006", title: "【第１－３季】重生之无敌机甲师", duration: 12000 },
+    { key: "fw2", site: "bilibili", scope: "home", videoId: "BV8000000007", title: "【第1–3季】天才修仙传", duration: 9600 },
+    { key: "sh1", site: "bilibili", scope: "home", videoId: "BV8000000008", title: "【1-3季】办公室喜剧高光", duration: 120 }
+  ], tplState);
+  assert.equal(tplRes[0].action, "block");
+  assert.equal(tplRes[1].action, "block");
+  assert.equal(tplRes[2].action, "keep");
+
+  // 4. 赛事 special card category is blocked by default
+  const matchRes = evaluateFeed([
+    { key: "es1", site: "bilibili", scope: "home", videoId: "BV8000000009", title: "【2026KPL年度总决赛】11月14日 总决赛", isPromotion: true, category: "match" }
+  ], defaultState());
+  assert.equal(matchRes[0].action, "block");
+  assert.equal(matchRes[0].ruleId, "system-promotion:match");
+});
+
 console.log(`\n${passed} engine tests passed.`);

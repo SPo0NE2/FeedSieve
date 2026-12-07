@@ -1,5 +1,6 @@
 import { PROMOTION_CATEGORIES } from "../core/catalog.js";
 import { parentZoneOf } from "../core/bilibili-zones.js";
+import { detectTitleTemplates, TEMPLATE_LABELS } from "../core/similarity.js";
 import { buildCardRuleDraft } from "../core/rule-drafts.js";
 import { terms, extractTitleTokens } from "../core/text.js";
 import { request } from "../platform/client.js";
@@ -28,13 +29,22 @@ export function createMenus({
 }) {
   async function ensureTagApiEnabledIfNeeded() {
     const cur = getState();
-    if (!cur || cur.settings.metadata?.enabled) return false;
+    if (!cur) return false;
+    const needsEnable = !cur.settings.metadata?.enabled;
+    const needsSpeedup = (cur.settings.metadata?.delayMs ?? 350) >= 150;
+    if (!needsEnable && !needsSpeedup) return false;
     try {
       const next = await request("PATCH_SETTINGS", {
-        patch: { metadata: { ...cur.settings.metadata, enabled: true } }
+        patch: {
+          metadata: {
+            ...cur.settings.metadata,
+            enabled: true,
+            ...(needsSpeedup ? { delayMs: 30 } : {})
+          }
+        }
       });
       setState(next);
-      return true;
+      return needsEnable;
     } catch {
       return false;
     }
@@ -240,13 +250,21 @@ export function createMenus({
     grid.append(view.button("按标题分词 / 冷却屏蔽…", () => openKeywordSubmenu(item, true)));
 
     if ((item.title.match(/[\p{L}\p{N}]/gu) || []).length >= 6) {
-      grid.append(view.button("屏蔽相似标题（样本组）", async () => {
-        try {
-          const fresh = assertCardFresh(item);
-          const rule = buildCardRuleDraft("similar", fresh);
-          await saveWithUndo(rule, "已创建相似标题屏蔽规则。");
-        } catch (error) { view.showDialogError(error); }
-      }));
+      const detectedTemplates = detectTitleTemplates(item.title);
+      const tplHint = detectedTemplates.length ? TEMPLATE_LABELS[detectedTemplates[0]] : "";
+      grid.append(view.button(
+        tplHint ? `屏蔽同类标题（${tplHint.split("（")[0]}）` : "屏蔽相似标题（样本组）",
+        async () => {
+          try {
+            const fresh = assertCardFresh(item);
+            const rule = buildCardRuleDraft("similar", fresh);
+            await saveWithUndo(
+              rule,
+              tplHint ? `已创建同类标题屏蔽规则（自动识别：${tplHint}）。` : "已创建相似标题屏蔽规则。"
+            );
+          } catch (error) { view.showDialogError(error); }
+        }
+      ));
     }
 
     if (item.videoId) {
@@ -281,6 +299,7 @@ export function createMenus({
       zoneTagBox.style.gap = "8px";
       view.body.append(zoneTagBox);
 
+      const selectedTags = new Set();
       const renderZoneAndTags = (tname, tagsList) => {
         if (!zoneTagBox.isConnected) return;
         zoneTagBox.replaceChildren();
@@ -291,7 +310,8 @@ export function createMenus({
             try {
               const fresh = assertCardFresh(item);
               const rule = buildCardRuleDraft("tag", fresh, { tags: [tname] });
-              await saveWithUndo(rule, `已屏蔽「${tname}」分区。`);
+              const autoEnabled = await ensureTagApiEnabledIfNeeded();
+              await saveWithUndo(rule, autoEnabled ? `已屏蔽「${tname}」分区，并自动开启分区/标签补全。` : `已屏蔽「${tname}」分区。`);
             } catch (error) { view.showDialogError(error); }
           }));
           if (parentZone && parentZone !== tname.toLowerCase()) {
@@ -300,7 +320,8 @@ export function createMenus({
               try {
                 const fresh = assertCardFresh(item);
                 const rule = buildCardRuleDraft("tag", fresh, { tags: [parentDisplay] });
-                await saveWithUndo(rule, `已屏蔽「${parentDisplay}」大分区（含全部子分区）。`);
+                const autoEnabled = await ensureTagApiEnabledIfNeeded();
+                await saveWithUndo(rule, autoEnabled ? `已屏蔽「${parentDisplay}」大分区，并自动开启分区/标签补全。` : `已屏蔽「${parentDisplay}」大分区（含全部子分区）。`);
               } catch (error) { view.showDialogError(error); }
             }));
           }
@@ -309,27 +330,51 @@ export function createMenus({
 
         if (tagsList?.length) {
           const tagRow = view.element("div", "", "row");
-          for (const tag of tagsList.slice(0, 10)) {
-            const chip = view.button(`+ #${tag}`, async () => {
-              try {
-                const fresh = assertCardFresh(item);
-                const rule = buildCardRuleDraft("tag", fresh, { tags: [tag] });
-                const autoEnabled = await ensureTagApiEnabledIfNeeded();
-                await saveWithUndo(
-                  rule,
-                  autoEnabled
-                    ? `已屏蔽标签「${tag}」，并自动开启公开标签补全。`
-                    : `已屏蔽标签「${tag}」。`
-                );
-              } catch (error) { view.showDialogError(error); }
-            });
+          const applyRow = view.element("div", "", "row");
+          const applyBtn = view.button("屏蔽所选标签", async () => {
+            try {
+              if (!selectedTags.size) throw new Error("请先点选至少一个标签。");
+              const fresh = assertCardFresh(item);
+              const picked = [...selectedTags];
+              const rule = buildCardRuleDraft("tag", fresh, { tags: picked });
+              const autoEnabled = await ensureTagApiEnabledIfNeeded();
+              await saveWithUndo(
+                rule,
+                autoEnabled
+                  ? `已屏蔽标签「${picked.join("、")}」，并自动开启公开标签补全。`
+                  : `已屏蔽标签「${picked.join("、")}」。`
+              );
+            } catch (error) { view.showDialogError(error); }
+          }, "primary");
+
+          const syncApplyBtn = () => {
+            applyBtn.hidden = selectedTags.size === 0;
+            applyBtn.textContent = `一键屏蔽所选 ${selectedTags.size} 个标签`;
+          };
+          syncApplyBtn();
+
+          for (const tag of tagsList.slice(0, 12)) {
+            const active = selectedTags.has(tag);
+            const chip = view.button(`${active ? "✓" : "+"} #${tag}`, () => {
+              if (selectedTags.has(tag)) {
+                selectedTags.delete(tag);
+                chip.textContent = `+ #${tag}`;
+                chip.classList.remove("primary");
+              } else {
+                selectedTags.add(tag);
+                chip.textContent = `✓ #${tag}`;
+                chip.classList.add("primary");
+              }
+              syncApplyBtn();
+            }, active ? "primary" : "");
             chip.style.minHeight = "28px";
             chip.style.padding = "4px 10px";
             chip.style.fontSize = "12px";
             chip.style.borderRadius = "999px";
             tagRow.append(chip);
           }
-          zoneTagBox.append(tagRow);
+          applyRow.append(applyBtn);
+          zoneTagBox.append(tagRow, applyRow);
         } else if (!tname) {
           zoneTagBox.append(view.element("p", "暂未读取到此视频的分区或公开标签。", "muted small"));
         }

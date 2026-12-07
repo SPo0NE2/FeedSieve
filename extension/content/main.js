@@ -1,6 +1,6 @@
 import { bilibili, currentItem } from "./bilibili.js";
 import { evaluateFeedDetailed } from "../core/engine.js";
-import { isRuleActive } from "../core/model.js";
+import { isRuleActive, validateState } from "../core/model.js";
 import { videoSnapshot } from "../core/video.js";
 import { buildBridgeConfig } from "../core/network-parser.js";
 import { request, subscribeState } from "../platform/client.js";
@@ -40,10 +40,7 @@ function syncBridgeConfig() {
   } catch {}
 }
 
-// Receive passive network metadata & pre-filtered telemetry from page-bridge.js (MAIN world)
-window.addEventListener("message", event => {
-  if (event.source !== window || event.origin !== window.location.origin) return;
-  const msg = event.data;
+function handleBridgeMessage(msg) {
   if (!msg || typeof msg !== "object") return;
   if (msg.__feedsieve === "NET_META" && Array.isArray(msg.items)) {
     const added = metadata.ingestNetworkItems(msg.items);
@@ -54,7 +51,20 @@ window.addEventListener("message", event => {
     }
     schedule();
   }
+}
+
+// Receive passive network metadata & pre-filtered telemetry from page-bridge.js (MAIN world)
+window.addEventListener("message", event => {
+  if (event.source !== window || event.origin !== window.location.origin) return;
+  handleBridgeMessage(event.data);
 });
+
+// Replay any early NET_META messages captured by bootstrap.js during document_start
+if (typeof window.__FEEDSIEVE_RELEASE_EARLY__ === "function") {
+  for (const earlyMsg of window.__FEEDSIEVE_RELEASE_EARLY__()) {
+    handleBridgeMessage(earlyMsg);
+  }
+}
 
 const readCurrentItem = card => {
   const current = currentItem(card, bilibili.scope(location), metadata.netCache);
@@ -159,10 +169,12 @@ const runtime = createPageRuntime({
     results = evaluation.results;
     lastStats = { ...evaluation.stats, networkHarvested: metadata.netCache.size };
 
-    // Single-pass metadata candidate scheduling (zero double evaluation!)
+    // Single-pass viewport-prioritized parallel metadata lookup (zero double evaluation!)
     metadata.scheduleLookup(evaluation.metadataCandidates, useTagApi, {
       delayMs: state.settings.metadata?.delayMs,
-      maxPerPage: state.settings.metadata?.maxPerPage
+      maxPerPage: state.settings.metadata?.maxPerPage,
+      concurrency: 6,
+      needPartition: evaluation.hasPartitionRules
     });
 
     renderer.render(items, results, state, showFiltered);
@@ -178,6 +190,9 @@ const runtime = createPageRuntime({
       .filter(rule => isRuleActive(rule) && rule.expiresAt !== undefined)
       .map(rule => rule.expiresAt);
     runtime.expiresAt(expirations.length ? Math.min(...expirations) : undefined);
+    if (state.rules.some(rule => rule.expiresAt !== undefined && rule.expiresAt <= Date.now())) {
+      syncBridgeConfig();
+    }
 
     return {
       seen: items.length,
@@ -269,6 +284,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
-state = await request("GET_STATE");
+// Ultra-fast cold boot: read chrome.storage.local directly (<10ms, zero SW wake-up wait!),
+// then sync with background SW asynchronously to guarantee v1->v2 migration & consistency.
+async function fastBootState() {
+  try {
+    const stored = await chrome.storage.local.get("state");
+    if (stored?.state && stored.state.schemaVersion === 2) {
+      return validateState(stored.state);
+    }
+  } catch {}
+  return request("GET_STATE");
+}
+
+state = await fastBootState();
 syncBridgeConfig();
 await runtime.start();
+// Background sync in case storage needed migration or updated during boot
+void request("GET_STATE").then(fresh => {
+  if (fresh && JSON.stringify(fresh) !== JSON.stringify(state)) {
+    setState(fresh);
+  }
+}).catch(() => {});

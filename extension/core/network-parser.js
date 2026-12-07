@@ -32,6 +32,7 @@ function mapGotoCategory(goto, businessInfo) {
   if (goto === "ogv" || goto === "bangumi") return "bangumi";
   if (goto === "cheese") return "course";
   if (goto === "manga") return "manga";
+  if (goto === "match" || goto === "esports" || businessInfo?.card_type === "match") return "match";
   return "";
 }
 
@@ -144,19 +145,28 @@ export function buildBridgeConfig(state) {
   const blockIds = [];
   const blockUids = [];
   const now = Date.now();
+  let hasComplexAllow = false;
 
   for (const rule of state.rules) {
     if (!rule.enabled || (rule.expiresAt !== undefined && rule.expiresAt <= now)) continue;
-    if (rule.exclude || rule.filters || rule.matchMode === "all" || rule.matchMode === "score") continue;
     const keys = Object.keys(rule.match || {});
+    if (rule.action === "allow") {
+      const simpleAllow = !rule.exclude && !rule.filters && rule.matchMode !== "all" && rule.matchMode !== "score"
+        && keys.length === 1
+        && (keys[0] === "contentIds"
+          || (keys[0] === "authors" && rule.match.authors.uids && !rule.match.authors.names && !rule.match.authors.patterns));
+      if (!simpleAllow) {
+        hasComplexAllow = true;
+        continue;
+      }
+      if (keys[0] === "contentIds") allowIds.push(...rule.match.contentIds);
+      else allowUids.push(...rule.match.authors.uids);
+      continue;
+    }
+    if (rule.exclude || rule.filters || rule.matchMode === "all" || rule.matchMode === "score") continue;
     if (keys.length !== 1) continue;
     const only = keys[0];
-    if (rule.action === "allow") {
-      if (only === "contentIds") allowIds.push(...rule.match.contentIds);
-      if (only === "authors" && rule.match.authors.uids && !rule.match.authors.names && !rule.match.authors.patterns) {
-        allowUids.push(...rule.match.authors.uids);
-      }
-    } else if (rule.action === "block") {
+    if (rule.action === "block") {
       if (only === "contentIds") blockIds.push(...rule.match.contentIds);
       if (only === "authors" && rule.match.authors.uids && !rule.match.authors.names && !rule.match.authors.patterns) {
         blockUids.push(...rule.match.authors.uids);
@@ -167,7 +177,13 @@ export function buildBridgeConfig(state) {
   return {
     enabled: Boolean(s.enabled),
     harvest: Boolean(s.metadata?.networkIntercept !== false),
-    preFilter: Boolean(s.enabled && s.displayMode === "collapse" && s.metadata?.networkIntercept !== false && s.metadata?.preFilterNetwork === true),
+    preFilter: Boolean(
+      !hasComplexAllow
+      && s.enabled
+      && s.displayMode === "collapse"
+      && s.metadata?.networkIntercept !== false
+      && s.metadata?.preFilterNetwork === true
+    ),
     scopes: { ...s.scopes },
     promotionCategories: [...(s.promotionCategories || [])],
     allowIds: [...new Set(allowIds)],

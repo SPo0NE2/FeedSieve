@@ -5,10 +5,10 @@ import {
   compileTerm, matchCompiledTerm, compileRegexList, parseRegexEntry,
   extractEpisodeMarker
 } from "./text.js";
-import { buildSimilarityProfile, profileSimilarity } from "./similarity.js";
+import { buildSimilarityProfile, profileSimilarity, TEMPLATE_LABELS } from "./similarity.js";
 import { canonicalContentId } from "./video.js";
 import { HEURISTIC_EVALUATORS } from "./heuristics.js";
-import { parentZoneOf, canonicalZoneToken } from "./bilibili-zones.js";
+import { parentZoneOf, canonicalZoneToken, isKnownBilibiliZone } from "./bilibili-zones.js";
 
 /**
  * Prepares a feed item ONCE for repeated evaluation across all rules and deduplication.
@@ -228,7 +228,18 @@ export function compileRule(rule, orderIndex = 0) {
   const usesTags = Boolean(
     tags
     || exclude?.tags?.size
+    || heuristics?.some(h => h.id === "music-compilation" || h.id === "long-recap-spam")
+  );
+  const usesPartition = Boolean(
+    tags?.include?.some(isKnownBilibiliZone)
+    || (exclude?.tags?.size && [...exclude.tags].some(isKnownBilibiliZone))
     || heuristics?.some(h => h.id === "music-compilation")
+  );
+  const usesOnlyPartitions = Boolean(
+    usesPartition
+    && (!tags || tags.include.every(isKnownBilibiliZone))
+    && (!exclude?.tags?.size || [...exclude.tags].every(isKnownBilibiliZone))
+    && !heuristics?.length
   );
 
   // Determine if this rule can be placed into an O(1) / inverted index instead of linear scan
@@ -239,7 +250,7 @@ export function compileRule(rule, orderIndex = 0) {
     else if (only === "authors" && authorUids && !authorNames && !authorPatterns?.length) indexKind = "authorUids";
     else if (only === "authors" && authorNames && !authorUids && !authorPatterns?.length) indexKind = "authorNames";
     else if (only === "categories") indexKind = "categories";
-    else if (only === "samples" && samples?.positive?.every(s => s.profile.topGrams.length > 0)) indexKind = "samples";
+    else if (only === "samples" && samples?.positive?.every(s => s.profile.topGrams.length > 0 || s.profile.templates?.length > 0)) indexKind = "samples";
     else if (
       only === "text" && text && text.mode === "any" && text.regex.length === 0
       && text.fields.length === 1 && text.fields[0] === "title"
@@ -275,6 +286,8 @@ export function compileRule(rule, orderIndex = 0) {
     weights,
     activeClauses,
     usesTags,
+    usesPartition,
+    usesOnlyPartitions,
     indexKind
   };
 }
@@ -317,9 +330,10 @@ function checkExcluded(prepared, compiled) {
     for (const tag of ex.tags) {
       if (itemTags.has(tag)) return `排除标签「${tag}」`;
     }
-    // Safety invariant: if rule has excludeTags and tags have NOT been fetched yet (and zone didn't exclude it),
-    // wait for tags before letting this rule fire!
-    if (!prepared.tagsReady && !prepared.raw.tags?.length) {
+    // Safety invariant: wait if exclude.tags needs tags or partition that hasn't arrived yet!
+    const needsZoneEx = [...ex.tags].some(isKnownBilibiliZone) && !prepared.raw.tname;
+    const needsTagEx = [...ex.tags].some(t => !isKnownBilibiliZone(t)) && !prepared.tagsReady && !prepared.raw.tags?.length;
+    if (needsZoneEx || needsTagEx) {
       return "__PENDING_TAGS__";
     }
   }
@@ -416,12 +430,21 @@ function evalSamplesClause(prepared, samplesCfg) {
   const itemProfile = prepared.getSimProfile();
   let best = null;
   for (const sample of samplesCfg.positive) {
-    const sim = profileSimilarity(itemProfile, sample.profile, samplesCfg.threshold);
+    const sim = profileSimilarity(itemProfile, sample.profile, samplesCfg.threshold, {
+      allowTemplate: true,
+      duration: prepared.duration
+    });
     if (sim >= samplesCfg.threshold && (!best || sim > best.sim)) {
-      best = { index: sample.index, sim };
+      const sharedTpl = itemProfile.templates?.find(t => sample.profile.templates?.includes(t)) || "";
+      const tplAllowed = sharedTpl && (sharedTpl !== "__tpl:season-range" || prepared.duration === null || prepared.duration >= 1200);
+      best = { index: sample.index, sim, sharedTpl: tplAllowed ? sharedTpl : "" };
     }
   }
-  return best ? `样本 ${best.index + 1} 相似度 ${Math.round(best.sim * 100)}%` : null;
+  if (!best) return null;
+  if (best.sharedTpl && TEMPLATE_LABELS[best.sharedTpl]) {
+    return `样本 ${best.index + 1} 同类标题匹配（${TEMPLATE_LABELS[best.sharedTpl]}）`;
+  }
+  return `样本 ${best.index + 1} 相似度 ${Math.round(best.sim * 100)}%`;
 }
 
 function evalHeuristicsClause(prepared, heuristics) {
@@ -515,22 +538,23 @@ export function evaluateCompiledRule(prepared, compiled, { detailed = false } = 
 }
 
 /**
- * Checks whether a compiled rule still requires async tag fetching for a prepared item.
+ * Determines independently whether a compiled rule still needs async `tags` and/or `tname` (partition)
+ * for a prepared item. Never lets `tagsReady=true` suppress a missing `tname` lookup!
  */
-export function compiledRuleNeedsTags(prepared, compiled) {
-  if (!compiled.usesTags || prepared.tagsReady || prepared.isPromotion) return false;
-  if (!/^(?:BV[a-zA-Z0-9]{10}|av\d+)$/u.test(prepared.canonicalId)) return false;
-  if (!passesFilters(prepared, compiled)) return false;
+export function compiledRuleNeedsMetadata(prepared, compiled) {
+  const none = { needTags: false, needZone: false };
+  if ((!compiled.usesTags && !compiled.usesPartition) || prepared.isPromotion) return none;
+  if (!/^(?:BV[a-zA-Z0-9]{10}|av\d+)$/u.test(prepared.canonicalId)) return none;
+  if (!passesFilters(prepared, compiled)) return none;
 
-  // If already excluded by title/sample (without needing tags), no point fetching tags
+  const missingTags = !prepared.tagsReady;
+  const missingZone = !prepared.raw.tname;
+  if (!missingTags && !missingZone) return none;
+
+  // If already excluded by title/sample (without needing tags/zone), no point fetching
   if (compiled.exclude) {
     const exWithoutTags = { ...compiled, exclude: { ...compiled.exclude, tags: null } };
-    if (checkExcluded(prepared, exWithoutTags)) return false;
-  }
-
-  // Heuristics needing tags
-  if (compiled.heuristics?.some(h => h.needsTags(prepared.raw))) {
-    return true;
+    if (checkExcluded(prepared, exWithoutTags)) return none;
   }
 
   // If rule has matchMode === "all", check whether all non-tag clauses already match
@@ -538,17 +562,47 @@ export function compiledRuleNeedsTags(prepared, compiled) {
     for (const clause of compiled.activeClauses) {
       if (clause === "tags" || clause === "heuristics") continue;
       const single = { ...compiled, activeClauses: [clause], exclude: null, matchMode: "all" };
-      if (!evaluateCompiledRule(prepared, single)) return false;
+      if (!evaluateCompiledRule(prepared, single)) return none;
     }
   }
 
-  // If rule ONLY has exclude.tags (not include tags), only fetch tags if positive clauses already match
-  if (!compiled.tags && compiled.exclude?.tags?.size) {
+  // If rule ONLY has exclude.tags (not include tags/heuristics), only fetch if positive clauses already match
+  if (!compiled.tags && !compiled.heuristics && compiled.exclude?.tags?.size) {
     const withoutExcludeTags = { ...compiled, exclude: { ...compiled.exclude, tags: null } };
-    return Boolean(evaluateCompiledRule(prepared, withoutExcludeTags));
+    if (!evaluateCompiledRule(prepared, withoutExcludeTags)) return none;
   }
 
-  return Boolean(compiled.tags || compiled.exclude?.tags?.size);
+  let needTags = false;
+  let needZone = false;
+
+  if (compiled.heuristics?.length) {
+    if (missingTags && compiled.heuristics.some(h => h.needsTags(prepared.raw))) needTags = true;
+    if (missingZone && compiled.heuristics.some(h => h.needsZone?.(prepared.raw))) needZone = true;
+  }
+
+  if (compiled.tags) {
+    const hasZoneTarget = compiled.tags.include.some(isKnownBilibiliZone);
+    const hasNonZoneTarget = compiled.tags.include.some(t => !isKnownBilibiliZone(t));
+    if (missingZone && hasZoneTarget) needZone = true;
+    // Also fetch tags for non-zone targets (or if user wrote a zone name that might also appear as a public tag)
+    if (missingTags && (hasNonZoneTarget || !hasZoneTarget)) needTags = true;
+  }
+
+  if (compiled.exclude?.tags?.size) {
+    const exList = [...compiled.exclude.tags];
+    if (missingZone && exList.some(isKnownBilibiliZone)) needZone = true;
+    if (missingTags && exList.some(t => !isKnownBilibiliZone(t))) needTags = true;
+  }
+
+  return { needTags, needZone };
+}
+
+/**
+ * Backwards-compatible boolean helper: true if a compiled rule needs either tags or partition.
+ */
+export function compiledRuleNeedsTags(prepared, compiled) {
+  const req = compiledRuleNeedsMetadata(prepared, compiled);
+  return req.needTags || req.needZone;
 }
 
 function createActionBucket() {
@@ -601,6 +655,7 @@ export function compileRuleset(state, now = Date.now()) {
   let indexedRuleCount = 0;
   const tagAwareAllow = [];
   const tagAwareOther = [];
+  let hasPartitionRules = false;
 
   state.rules.forEach((rule, index) => {
     if (!rule.enabled) return;
@@ -618,6 +673,7 @@ export function compileRuleset(state, now = Date.now()) {
       if (rule.action === "allow") tagAwareAllow.push(compiled);
       else tagAwareOther.push(compiled);
     }
+    if (compiled.usesPartition) hasPartitionRules = true;
 
     if (compiled.indexKind === "contentIds") {
       for (const cid of compiled.contentIds) addToIndex(bucket.contentIds, cid, compiled);
@@ -645,6 +701,7 @@ export function compileRuleset(state, now = Date.now()) {
       const grams = new Set();
       for (const s of compiled.samples.positive) {
         for (const g of s.profile.topGrams) grams.add(g);
+        for (const t of s.profile.templates || []) grams.add(t);
       }
       for (const g of grams) addToIndex(bucket.samplePostings, g, compiled);
       bucket.indexedCount += 1;
@@ -673,6 +730,7 @@ export function compileRuleset(state, now = Date.now()) {
     activeRuleCount,
     indexedRuleCount,
     hasTagRules: tagAwareAllow.length > 0 || tagAwareOther.length > 0,
+    hasPartitionRules,
     tagAwareAllow,
     tagAwareOther,
     nextExpiry

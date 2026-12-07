@@ -8,11 +8,15 @@ import { trialState, compareFeed } from "../core/trial.js";
 import { request, element, showNotice, showErrorNotice } from "./shared.js";
 import { renderTrialResults } from "./trial-results.js";
 
-function numOrUndef(val, scale = 1) {
+function numOrUndef(val, scale = 1, inputEl = null, label = "数值") {
+  if (inputEl?.validity?.badInput) {
+    throw new Error(`「${label}」输入的数字格式无效，请重新填写或清空。`);
+  }
   const str = String(val ?? "").trim();
   if (!str) return undefined;
   const num = Number(str);
-  return Number.isFinite(num) ? num * scale : undefined;
+  if (!Number.isFinite(num)) throw new Error(`「${label}」请输入有效数字。`);
+  return num * scale;
 }
 
 const RULE_PRESETS = {
@@ -370,13 +374,15 @@ export function setupRuleEditor(getState, setState) {
     const heuristics = [...heuristicsBox.querySelectorAll("input:checked")].map(cb => cb.value);
     if (heuristics.length) match.heuristics = heuristics;
 
+    const existing = editingId ? getState().rules.find(r => r.id === editingId) : null;
+
     const exclude = {};
     if ($("rf-ex-terms").value.trim()) exclude.terms = $("rf-ex-terms").value;
     if ($("rf-ex-regex").value.trim()) exclude.regex = $("rf-ex-regex").value;
     if ($("rf-ex-tags").value.trim()) exclude.tags = $("rf-ex-tags").value;
     if ($("rf-ex-samples").value.trim()) {
       exclude.samples = $("rf-ex-samples").value;
-      exclude.sampleThreshold = Number($("rf-sample-threshold").value) / 100;
+      exclude.sampleThreshold = existing?.exclude?.sampleThreshold ?? (Number($("rf-sample-threshold").value) / 100);
     }
 
     const filters = {};
@@ -384,21 +390,22 @@ export function setupRuleEditor(getState, setState) {
     if (!scopes.length) throw new Error("请至少选择一个生效页面范围。");
     if (scopes.length < Object.keys(PAGE_SCOPES).length) filters.scopes = scopes;
 
-    const durMin = numOrUndef($("rf-dur-min").value, 60);
-    const durMax = numOrUndef($("rf-dur-max").value, 60);
+    const durMin = numOrUndef($("rf-dur-min").value, 60, $("rf-dur-min"), "最短时长");
+    const durMax = numOrUndef($("rf-dur-max").value, 60, $("rf-dur-max"), "最长时长");
     if (durMin !== undefined || durMax !== undefined) filters.duration = { min: durMin, max: durMax };
 
-    const viewsMin = numOrUndef($("rf-views-min").value);
-    const viewsMax = numOrUndef($("rf-views-max").value);
+    const viewsMin = numOrUndef($("rf-views-min").value, 1, $("rf-views-min"), "最少播放量");
+    const viewsMax = numOrUndef($("rf-views-max").value, 1, $("rf-views-max"), "最多播放量");
     if (viewsMin !== undefined || viewsMax !== undefined) filters.views = { min: viewsMin, max: viewsMax };
 
-    const dmMin = numOrUndef($("rf-dm-min").value);
-    const dmMax = numOrUndef($("rf-dm-max").value);
+    const dmMin = numOrUndef($("rf-dm-min").value, 1, $("rf-dm-min"), "最少弹幕数");
+    const dmMax = numOrUndef($("rf-dm-max").value, 1, $("rf-dm-max"), "最多弹幕数");
     if (dmMin !== undefined || dmMax !== undefined) filters.danmaku = { min: dmMin, max: dmMax };
 
-    const likeMin = numOrUndef($("rf-like-min").value, 0.01);
-    const likeMax = numOrUndef($("rf-like-max").value, 0.01);
+    const likeMin = numOrUndef($("rf-like-min").value, 0.01, $("rf-like-min"), "最低点赞率");
+    const likeMax = numOrUndef($("rf-like-max").value, 0.01, $("rf-like-max"), "最高点赞率");
     if (likeMin !== undefined || likeMax !== undefined) filters.likeRatio = { min: likeMin, max: likeMax };
+    if (existing?.filters?.pubAgeHours) filters.pubAgeHours = existing.filters.pubAgeHours;
 
     let expiresAt;
     if (action === "block") {
@@ -410,16 +417,24 @@ export function setupRuleEditor(getState, setState) {
       }
     }
 
-    const existing = editingId ? getState().rules.find(r => r.id === editingId) : null;
+    const priorityVal = numOrUndef($("rf-priority").value, 1, $("rf-priority"), "优先级") ?? 0;
+    const minScoreVal = matchMode === "score"
+      ? (numOrUndef($("rf-min-score").value, 1, $("rf-min-score"), "触发最低评分") ?? 2)
+      : undefined;
+    const limitVal = action === "quota"
+      ? numOrUndef($("rf-limit").value, 1, $("rf-limit"), "每页最多保留条数")
+      : undefined;
+
     return validateRule({
       id: editingId || newId(),
       name: $("rf-name").value.trim(),
       enabled: existing ? existing.enabled : true,
       action,
-      priority: Number($("rf-priority").value) || 0,
+      priority: priorityVal,
       matchMode,
-      ...(matchMode === "score" ? { minScore: Number($("rf-min-score").value) || 2 } : {}),
-      ...(action === "quota" ? { limit: Number($("rf-limit").value) } : {}),
+      ...(matchMode === "score" ? { minScore: minScoreVal } : {}),
+      ...(existing?.weights ? { weights: existing.weights } : {}),
+      ...(action === "quota" ? { limit: limitVal } : {}),
       ...(expiresAt ? { expiresAt } : {}),
       match,
       ...(Object.keys(exclude).length ? { exclude } : {}),
