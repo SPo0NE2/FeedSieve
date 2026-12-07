@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "FeedSieve · 内容滤镜",
+  "description": "高性能哔哩哔哩推荐内容过滤引擎。支持网络层元数据捕获、预编译索引、繁简与词边界匹配、加权相似度、多条件组合及零闪屏去重。",
+  "version": "2.0.0",
+  "minimum_chrome_version": "111",
+  "permissions": ["storage", "activeTab"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "FeedSieve · 内容滤镜",
+    "default_popup": "ui/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "options_page": "ui/dashboard.html",
+  "content_scripts": [
+    {
+      "matches": ["https://www.bilibili.com/*", "https://search.bilibili.com/*"],
+      "js": ["content/page-bridge.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://www.bilibili.com/*", "https://search.bilibili.com/*"],
+      "js": ["content/bootstrap.js"],
+      "css": ["content/content.css"],
+      "run_at": "document_end"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["content/*.js", "core/*.js", "platform/client.js", "platform/actions.js"],
+      "matches": ["https://www.bilibili.com/*", "https://search.bilibili.com/*"]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'"
+  }
+}

@@ -1,0 +1,183 @@
+.feedsieve-card {
+  position: relative !important;
+}
+
+.feedsieve-dock {
+  position: absolute !important;
+  top: 8px !important;
+  left: 8px !important;
+  z-index: 14 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  pointer-events: auto !important;
+}
+
+.feedsieve-special .feedsieve-dock {
+  left: auto !important;
+  right: 8px !important;
+  flex-direction: row-reverse !important;
+}
+
+.feedsieve-trigger,
+.feedsieve-mini {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 26px !important;
+  padding: 0 9px !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  border-radius: 999px !important;
+  background: rgba(15, 23, 42, 0.64) !important;
+  backdrop-filter: blur(12px) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(140%) !important;
+  color: #f8fafc !important;
+  font: 600 11.5px/1 "PingFang SC", "Segoe UI Variable", "Microsoft YaHei UI", system-ui, sans-serif !important;
+  letter-spacing: 0.02em !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22) !important;
+  cursor: pointer !important;
+  white-space: nowrap !important;
+  transition: opacity 0.16s ease, background 0.16s ease, border-color 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease !important;
+}
+
+.feedsieve-trigger {
+  min-width: 30px !important;
+  opacity: 0.54;
+}
+
+.feedsieve-mini {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translateX(-4px) scale(0.94) !important;
+  padding: 0 8px !important;
+}
+
+.feedsieve-card:hover .feedsieve-trigger,
+.feedsieve-dock:hover .feedsieve-trigger,
+.feedsieve-trigger:focus-visible {
+  opacity: 1 !important;
+}
+
+.feedsieve-card:hover .feedsieve-mini,
+.feedsieve-dock:hover .feedsieve-mini,
+.feedsieve-mini:focus-visible {
+  opacity: 0.94 !important;
+  pointer-events: auto !important;
+  transform: translateX(0) scale(1) !important;
+}
+
+.feedsieve-trigger:hover {
+  background: rgba(13, 122, 107, 0.94) !important;
+  border-color: rgba(94, 234, 212, 0.55) !important;
+  transform: scale(1.04) !important;
+  box-shadow: 0 4px 12px rgba(13, 122, 107, 0.36) !important;
+}
+
+.feedsieve-mini:hover {
+  background: rgba(220, 38, 38, 0.92) !important;
+  border-color: rgba(254, 202, 202, 0.6) !important;
+  transform: scale(1.04) !important;
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.32) !important;
+}
+
+.feedsieve-mini.feedsieve-mini-kw:hover {
+  background: rgba(13, 122, 107, 0.94) !important;
+  border-color: rgba(94, 234, 212, 0.55) !important;
+  box-shadow: 0 4px 12px rgba(13, 122, 107, 0.34) !important;
+}
+
+.feedsieve-trigger:focus-visible,
+.feedsieve-mini:focus-visible {
+  outline: 2.5px solid #2dd4bf !important;
+  outline-offset: 2px !important;
+}
+
+.feedsieve-dock[data-selecting="true"] .feedsieve-mini {
+  display: none !important;
+}
+
+.feedsieve-selected {
+  outline: 2.5px solid #0d9488 !important;
+  outline-offset: 3px !important;
+  border-radius: 12px !important;
+  box-shadow: 0 0 0 5px rgba(13, 148, 136, 0.16) !important;
+}
+
+.feedsieve-trigger[aria-pressed="true"] {
+  background: #0d9488 !important;
+  border-color: #5eead4 !important;
+  color: #ffffff !important;
+  opacity: 1 !important;
+  box-shadow: 0 3px 12px rgba(13, 148, 136, 0.42) !important;
+}
+
+.feedsieve-hidden {
+  display: none !important;
+}
+
+.feedsieve-placeholder > :not(.feedsieve-explanation) {
+  display: none !important;
+}
+
+.feedsieve-explanation {
+  box-sizing: border-box !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  justify-content: center !important;
+  gap: 10px !important;
+  min-height: 168px !important;
+  padding: 18px 20px !important;
+  border: 1px solid rgba(13, 122, 107, 0.22) !important;
+  border-left: 3.5px solid #0d7a6b !important;
+  border-radius: 13px !important;
+  color: #1e293b !important;
+  background: linear-gradient(145deg, #f4faf8 0%, #f8fafc 100%) !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+  font: 13px/1.55 "PingFang SC", "Segoe UI Variable", "Microsoft YaHei UI", system-ui, sans-serif !important;
+}
+
+.feedsieve-explanation strong {
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 2px 9px !important;
+  border-radius: 999px !important;
+  background: rgba(13, 122, 107, 0.11) !important;
+  color: #0d7a6b !important;
+  font-size: 11.5px !important;
+  font-weight: 650 !important;
+  letter-spacing: 0.02em !important;
+}
+
+.feedsieve-explanation > span {
+  color: #475569 !important;
+  font-size: 13px !important;
+  line-height: 1.5 !important;
+}
+
+.feedsieve-explanation-actions {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  flex-wrap: wrap !important;
+  margin-top: 2px !important;
+}
+
+.feedsieve-explanation button {
+  padding: 6px 12px !important;
+  min-height: 32px !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  border-radius: 8px !important;
+  background: #ffffff !important;
+  color: #0f172a !important;
+  font: 600 12px/1.2 "PingFang SC", "Segoe UI Variable", "Microsoft YaHei UI", system-ui, sans-serif !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05) !important;
+  cursor: pointer !important;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease !important;
+}
+
+.feedsieve-explanation button:hover {
+  background: #ecfdf5 !important;
+  border-color: rgba(13, 122, 107, 0.35) !important;
+  color: #0d7a6b !important;
+}

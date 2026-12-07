@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { extractNetworkMetadata, buildBridgeConfig, matchFeedApi } from "../extension/core/network-parser.js";
+import { mergeNetworkMetadata } from "../extension/content/bilibili.js";
+import { createMetadataLoader } from "../extension/content/metadata.js";
+import { defaultState, validateRule, validateState } from "../extension/core/model.js";
+
+let passed = 0;
+async function test(name, fn) {
+  await fn();
+  passed += 1;
+  console.log(`PASS ${name}`);
+}
+
+await test("网络层解析器覆盖首页/热门/相关/搜索接口并提取完整元数据", () => {
+  assert.equal(matchFeedApi("https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?ps=12")?.scope, "home");
+  assert.equal(matchFeedApi("https://api.bilibili.com/x/web-interface/popular?pn=1")?.scope, "popular");
+  assert.equal(matchFeedApi("https://api.bilibili.com/x/web-interface/wbi/search/all/v2?keyword=ai")?.scope, "search");
+  assert.equal(matchFeedApi("https://api.bilibili.com/x/web-interface/archive/related?bvid=BV1xx411c7mD")?.scope, "related");
+
+  const homePayload = {
+    code: 0,
+    data: {
+      item: [
+        {
+          bvid: "BV1xx411c7mD",
+          title: "深入浅出编译原理",
+          owner: { mid: 8888, name: "硬核UP" },
+          duration: 1200,
+          stat: { view: 98000, danmaku: 1200, like: 8500 },
+          pubdate: 1700000000,
+          tname: "计算机技术",
+          rcmd_reason: { content: "10万点赞" }
+        },
+        {
+          bvid: "BV2xx411c7mD",
+          title: "品牌推广视频",
+          goto: "ad",
+          is_ad: true,
+          owner: { mid: 9999, name: "广告商" },
+          business_info: { is_ad: true }
+        }
+      ]
+    }
+  };
+  const extracted = extractNetworkMetadata("https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?ps=12", homePayload);
+  assert.equal(extracted.length, 2);
+  assert.equal(extracted[0].tname, "计算机技术");
+  assert.equal(extracted[0].views, 98000);
+  assert.equal(extracted[0].likes, 8500);
+  assert.equal(extracted[1].isAd, true);
+  assert.equal(extracted[1].category, "ad");
+
+  // Search payload includes HTML-highlighted titles and comma-separated tags!
+  const searchPayload = {
+    code: 0,
+    data: {
+      result: [
+        {
+          result_type: "video",
+          data: [
+            {
+              bvid: "BV3xx411c7mD",
+              title: "用 <em class=\"keyword\">AI</em> 写代码",
+              author: "测试者",
+              mid: 555,
+              typename: "科技",
+              description: "详细演示过程",
+              play: 15000,
+              video_review: 230,
+              like: 900,
+              duration: "10:25",
+              tag: "AI,编程,教程"
+            }
+          ]
+        }
+      ]
+    }
+  };
+  const searchExtracted = extractNetworkMetadata("https://api.bilibili.com/x/web-interface/wbi/search/all/v2?keyword=ai", searchPayload);
+  assert.equal(searchExtracted.length, 1);
+  assert.equal(searchExtracted[0].title, "用 AI 写代码");
+  assert.deepEqual(searchExtracted[0].tags, ["AI", "编程", "教程"]);
+  assert.equal(searchExtracted[0].tagsReady, true);
+  assert.equal(searchExtracted[0].duration, 625);
+
+  // Merging network metadata onto DOM card preserves DOM fields and enriches missing ones
+  const merged = mergeNetworkMetadata({ videoId: "BV1xx411c7mD", title: "深入浅出编译原理", views: null, tags: [] }, extracted[0]);
+  assert.equal(merged.views, 98000);
+  assert.equal(merged.tname, "计算机技术");
+  assert.equal(merged.likes, 8500);
+});
+
+await test("buildBridgeConfig 仅下发无副作用的 O(1) 硬规则给页面网络层", () => {
+  const base = defaultState();
+  const state = validateState({
+    ...base,
+    settings: { ...base.settings, displayMode: "collapse", metadata: { ...base.settings.metadata, networkIntercept: true, preFilterNetwork: true } },
+    rules: [
+      validateRule({ id: "u1", name: "封UP", action: "block", match: { authors: { uids: ["1001"] } } }),
+      validateRule({ id: "a1", name: "放行UP", action: "allow", match: { authors: { uids: ["2002"] } } }),
+      validateRule({ id: "k1", name: "带排除的UP", action: "block", match: { authors: { uids: ["3003"] } }, exclude: { terms: ["保留"] } })
+    ]
+  });
+  const cfg = buildBridgeConfig(state);
+  assert.equal(cfg.preFilter, true);
+  assert.deepEqual(cfg.blockUids, ["1001"]);
+  assert.deepEqual(cfg.allowUids, ["2002"]);
+  // Rule with exclude must NOT be pushed to bridge preFilter
+  assert.ok(!cfg.blockUids.includes("3003"));
+});
+
+await test("MetadataLoader：跨页 session 缓存命中零请求 + 风控立即停队列 + 路由切换保留缓存", async () => {
+  let fetchCalls = 0;
+  let changeCalls = 0;
+  const remoteStore = { BV1111111111: ["已缓存标签"] };
+
+  const loader = createMetadataLoader({
+    delay: 1,
+    onChange: () => { changeCalls += 1; },
+    readRemoteCache: async ids => Object.fromEntries(ids.filter(id => remoteStore[id]).map(id => [id, remoteStore[id]])),
+    writeRemoteCache: async batch => Object.assign(remoteStore, batch),
+    fetch: async url => {
+      fetchCalls += 1;
+      if (url.includes("BV2222222222")) {
+        return { ok: true, status: 200, async json() { return { code: 0, data: [{ tag_name: "新标签" }] }; } };
+      }
+      return { ok: false, status: 412, async json() { return { code: -412 }; } };
+    }
+  });
+
+  const items = [
+    { videoId: "BV1111111111", isPromotion: false },
+    { videoId: "BV2222222222", isPromotion: false },
+    { videoId: "BV3333333333", isPromotion: false },
+    { videoId: "BV4444444444", isPromotion: false }
+  ];
+
+  loader.scheduleLookup(items, true);
+  await new Promise(r => setTimeout(r, 80));
+
+  // BV1111111111 hit remote cache (0 fetch); BV2222222222 fetched (1); BV3333333333 returned 412 and stopped queue so BV4444444444 was NOT fetched!
+  assert.equal(fetchCalls, 2);
+  const enriched = loader.cached(items, true);
+  assert.deepEqual(enriched[0].tags, ["已缓存标签"]);
+  assert.equal(enriched[0].tagsReady, true);
+  assert.deepEqual(enriched[1].tags, ["新标签"]);
+  assert.equal(enriched[1].tagsReady, true);
+  assert.equal(enriched[2].tagsReady, false);
+
+  // Route change must KEEP tagCache so returning to BV2222222222 needs 0 fetches!
+  loader.routeChanged();
+  const afterRoute = loader.cached([items[1]], true);
+  assert.deepEqual(afterRoute[0].tags, ["新标签"]);
+  assert.equal(afterRoute[0].tagsReady, true);
+  assert.ok(changeCalls >= 2);
+});
+
+console.log(`\n${passed} network & metadata tests passed.`);

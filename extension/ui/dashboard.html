@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>FeedSieve 2.0 · 内容滤镜管理台</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="dashboard">
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand">
+          <svg class="brand-mark" width="38" height="38" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="fs-grad" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#2dd4bf"/>
+                <stop offset="55%" stop-color="#0d9488"/>
+                <stop offset="100%" stop-color="#0f766e"/>
+              </linearGradient>
+            </defs>
+            <rect width="40" height="40" rx="11" fill="url(#fs-grad)"/>
+            <path d="M10.5 13h19M13.8 20h12.4M17.2 27h5.6" stroke="#fff" stroke-width="2.9" stroke-linecap="round"/>
+          </svg>
+          <div>
+            <strong>FeedSieve</strong>
+            <small>内容滤镜 · v2.0</small>
+          </div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="主导航">
+        <button type="button" class="nav-btn active" data-tab="overview">
+          <span class="nav-btn-label"><span class="nav-icon" data-icon="overview"></span>概览与引擎</span>
+        </button>
+        <button type="button" class="nav-btn" data-tab="rules">
+          <span class="nav-btn-label"><span class="nav-icon" data-icon="rules"></span>规则库</span>
+          <span id="nav-rules-count" class="badge-count">0</span>
+        </button>
+        <button type="button" class="nav-btn" data-tab="activity">
+          <span class="nav-btn-label"><span class="nav-icon" data-icon="activity"></span>实时拦截</span>
+          <span id="nav-activity-count" class="badge-count">0</span>
+        </button>
+        <button type="button" class="nav-btn" data-tab="settings">
+          <span class="nav-btn-label"><span class="nav-icon" data-icon="settings"></span>配置档与数据</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="profile-box">
+          <label for="profile-select">当前配置档</label>
+          <select id="profile-select"></select>
+        </div>
+        <button id="theme-toggle" type="button" class="ghost full-width"></button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">概览与引擎</h1>
+          <p id="page-subtitle" class="muted small">预编译索引引擎 + 网络层元数据捕获 + 繁简词边界高精度筛选</p>
+        </div>
+        <div class="row">
+          <button id="btn-page-trial" type="button"><span data-icon="flask"></span>整页试跑</button>
+          <button id="btn-new-rule" type="button" class="primary"><span data-icon="plus"></span>新建规则</button>
+        </div>
+      </header>
+
+      <!-- TAB 1: OVERVIEW -->
+      <section id="tab-overview" class="tab-panel">
+        <article id="engine-hero" class="engine-hero">
+          <div class="engine-hero-top">
+            <div class="row" style="gap: 12px;">
+              <span class="status-dot" aria-hidden="true"></span>
+              <div>
+                <h2 id="kpi-status" style="font-size: 18px;">过滤引擎运行中</h2>
+                <p id="hero-profile-line" class="muted small">当前配置档：默认 · 规则保存在本机</p>
+              </div>
+            </div>
+            <label class="toggle" title="切换全局过滤总开关">
+              <input id="kpi-toggle" type="checkbox" checked aria-label="全局过滤总开关">
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+
+          <div class="kpi-strip">
+            <div class="kpi-tile">
+              <span class="kpi-tile-head"><span data-icon="cpu"></span>活跃规则 / O(1) 索引</span>
+              <strong id="kpi-rules" class="tabular">0 / 0</strong>
+              <span id="kpi-index-ratio" class="muted small">索引加速就绪</span>
+            </div>
+            <div class="kpi-tile">
+              <span class="kpi-tile-head"><span data-icon="shield"></span>本机打开页已拦截</span>
+              <strong id="kpi-blocked" class="tabular">0</strong>
+              <span id="kpi-prefilter" class="muted small">DOM 0 · 网络层 0</span>
+            </div>
+            <div class="kpi-tile">
+              <span class="kpi-tile-head"><span data-icon="zap"></span>最近全页扫描耗时</span>
+              <strong id="kpi-latency" class="tabular">—</strong>
+              <span class="muted small">rAF 帧内零闪屏调度</span>
+            </div>
+            <div class="kpi-tile">
+              <span class="kpi-tile-head"><span data-icon="globe"></span>网络层元数据捕获</span>
+              <strong id="kpi-harvested-num" class="tabular">0</strong>
+              <span class="muted small">分区/简介/统计零请求补全</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div class="panel-head-title">
+              <span data-icon="sparkles"></span>
+              <h2>快捷添加规则</h2>
+            </div>
+            <span class="muted small">支持关键词、<code>/正则/i</code>、UP 主 UID/模式、分区标签或内容链接</span>
+          </div>
+          <form id="quick-add-form" class="quick-form">
+            <select id="qa-kind" aria-label="快捷类型">
+              <option value="keywords">标题关键词（繁简/词边界）</option>
+              <option value="regex">标题正则表达式</option>
+              <option value="author-uid">UP 主 UID / 空间链接</option>
+              <option value="author-pattern">UP 主名称模式（如切片）</option>
+              <option value="tag">分区 / 公开标签</option>
+              <option value="video">内容编号 / 链接</option>
+            </select>
+            <input id="qa-input" type="text" placeholder="例如：AI, 鬼畜, 搬运（逗号分隔多项）" required>
+            <select id="qa-action" aria-label="动作">
+              <option value="block">永久屏蔽</option>
+              <option value="cooldown-7">冷却 7 天</option>
+              <option value="quota-2">配额 2 条/页</option>
+              <option value="allow">优先放行</option>
+            </select>
+            <button type="submit" class="primary"><span data-icon="plus"></span>添加</button>
+          </form>
+        </article>
+
+        <div class="two-col">
+          <article class="panel">
+            <div class="panel-head">
+              <div class="panel-head-title">
+                <span data-icon="layers"></span>
+                <h2>生效页面与展示偏好</h2>
+              </div>
+              <span id="ov-scope-count" class="pill neutral tabular">1 / 4</span>
+            </div>
+            <div id="overview-scopes" class="tile-grid"></div>
+            <div class="field-inline">
+              <div>
+                <strong style="font-size: 13.5px;">屏蔽后展示方式</strong>
+                <p class="muted small">隐藏或显示可一键临时放行的原因占位</p>
+              </div>
+              <select id="ov-display-mode">
+                <option value="collapse">直接折叠隐藏</option>
+                <option value="placeholder">显示原因占位</option>
+              </select>
+            </div>
+            <div class="field-inline">
+              <div>
+                <strong style="font-size: 13.5px;">同 UP 主单页上限</strong>
+                <p class="muted small">防止单一 UP 刷屏（0 为不限制）</p>
+              </div>
+              <input id="ov-author-quota" type="number" min="0" max="100" value="0">
+            </div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-head">
+              <div class="panel-head-title">
+                <span data-icon="sliders"></span>
+                <h2>智能去重与性能引擎</h2>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-meta">
+                <span class="setting-icon" data-icon="dedupe"></span>
+                <div>
+                  <strong>同页智能去重</strong>
+                  <p>倒排 n-gram 索引 + 噪词降权 + 增强分集保护</p>
+                </div>
+              </div>
+              <label class="toggle">
+                <input id="ov-dedupe" type="checkbox">
+                <span class="toggle-track"></span>
+              </label>
+            </div>
+
+            <div id="ov-dedupe-slider-row" style="padding: 8px 0 12px 42px; border-bottom: 1px solid var(--border);">
+              <div class="row between" style="margin-bottom: 6px;">
+                <span class="muted small">去重相似度阈值</span>
+                <span id="ov-dedupe-label" class="pill tabular">88%</span>
+              </div>
+              <input id="ov-dedupe-threshold" type="range" min="72" max="98" value="88">
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-meta">
+                <span class="setting-icon" data-icon="globe"></span>
+                <div>
+                  <strong>网络层元数据捕获</strong>
+                  <p>被动解析推荐 JSON，零请求获取分区、简介与播放/点赞</p>
+                </div>
+              </div>
+              <label class="toggle">
+                <input id="ov-net-intercept" type="checkbox">
+                <span class="toggle-track"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-meta">
+                <span class="setting-icon" data-icon="zap"></span>
+                <div>
+                  <strong>渲染前网络层预拦截</strong>
+                  <p>在页面渲染前剥离硬屏蔽项，实现 0ms 零闪屏（实验性）</p>
+                </div>
+              </div>
+              <label class="toggle">
+                <input id="ov-net-prefilter" type="checkbox">
+                <span class="toggle-track"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-meta">
+                <span class="setting-icon" data-icon="tag"></span>
+                <div>
+                  <strong>公开标签 API 辅助</strong>
+                  <p>跨页 session LRU 缓存，仅按需查询标签规则候选</p>
+                </div>
+              </div>
+              <label class="toggle">
+                <input id="ov-tag-api" type="checkbox">
+                <span class="toggle-track"></span>
+              </label>
+            </div>
+          </article>
+        </div>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div class="panel-head-title">
+              <span data-icon="shield"></span>
+              <h2>特殊推荐卡片一键屏蔽</h2>
+            </div>
+            <span id="ov-promo-count" class="pill neutral tabular">0 项已选</span>
+          </div>
+          <p class="muted small" style="margin-bottom: 12px;">快速过滤首页与搜索流中的非普通视频推广卡片；单条放行规则始终优先于此处设置。</p>
+          <div id="overview-promotions" class="tile-grid"></div>
+        </article>
+      </section>
+
+      <!-- TAB 2: RULES -->
+      <section id="tab-rules" class="tab-panel" hidden>
+        <div id="rules-kind-chips" class="chip-bar" role="tablist" aria-label="按规则类型归类筛选"></div>
+
+        <div class="toolbar">
+          <input id="rules-search" type="search" placeholder="搜索规则名称、关键词、UP 主或描述…（按 / 快速聚焦）">
+          <select id="rules-filter-action" aria-label="按动作筛选">
+            <option value="all">全部动作</option>
+            <option value="block">屏蔽</option>
+            <option value="allow">放行</option>
+            <option value="quota">配额</option>
+          </select>
+          <select id="rules-filter-status" aria-label="按状态筛选">
+            <option value="all">全部状态</option>
+            <option value="active">生效中</option>
+            <option value="disabled">已停用</option>
+            <option value="expired">冷却已到期</option>
+          </select>
+          <select id="rules-sort" aria-label="排序">
+            <option value="priority">按优先级</option>
+            <option value="default">按原始顺序</option>
+            <option value="name">按名称</option>
+          </select>
+        </div>
+
+        <div id="bulk-bar" class="bulk-bar" hidden>
+          <strong id="bulk-count">已选 0 条</strong>
+          <button id="bulk-select-all" type="button" class="small-btn">全选当前筛选</button>
+          <button id="bulk-enable" type="button" class="small-btn">启用</button>
+          <button id="bulk-disable" type="button" class="small-btn">停用</button>
+          <button id="bulk-revise" type="button" class="small-btn">批量调整动作</button>
+          <button id="bulk-trial" type="button" class="small-btn">试跑启停</button>
+          <button id="bulk-export" type="button" class="small-btn">导出所选</button>
+          <button id="bulk-delete" type="button" class="small-btn danger">删除</button>
+          <button id="bulk-clear" type="button" class="small-btn ghost">取消选择</button>
+        </div>
+
+        <div class="row between" style="margin-bottom: 12px;">
+          <span id="rules-summary" class="muted small">共 0 条规则</span>
+          <div class="row">
+            <button id="btn-consolidate" type="button" class="small-btn" hidden title="将零散的同类型单条规则安全合并为合集规则（支持一键撤销）"></button>
+            <button id="btn-toggle-group" type="button" class="small-btn" aria-pressed="true">分组视图</button>
+            <button id="btn-clean-expired" type="button" class="small-btn" hidden>清理已到期冷却规则</button>
+          </div>
+        </div>
+
+        <div id="rules-list" class="stack"></div>
+      </section>
+
+      <!-- TAB 3: ACTIVITY -->
+      <section id="tab-activity" class="tab-panel" hidden>
+        <div class="row between" style="margin-bottom: 14px;">
+          <p class="muted small">展示当前所有已打开 B 站标签页的实时 DOM 拦截、网络层预拦截与性能耗时。</p>
+          <button id="btn-refresh-activity" type="button"><span data-icon="refresh"></span>刷新记录</button>
+        </div>
+        <div id="activity-list" class="stack"></div>
+      </section>
+
+      <!-- TAB 4: SETTINGS / PROFILES / DATA -->
+      <section id="tab-settings" class="tab-panel" hidden>
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-head-title">
+                <span data-icon="folder"></span>
+                <h2>多场景配置档</h2>
+              </div>
+              <p id="profile-summary" class="muted small" style="margin-top: 3px;"></p>
+            </div>
+            <div class="row">
+              <button id="profile-create" type="button" class="small-btn primary"><span data-icon="plus"></span>新建配置档</button>
+              <button id="profile-rename" type="button" class="small-btn">重命名</button>
+              <button id="profile-delete" type="button" class="small-btn danger">删除当前档</button>
+            </div>
+          </div>
+          <div id="profile-cards" class="profile-grid"></div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div class="panel-head-title">
+              <span data-icon="download"></span>
+              <h2>数据备份、合并与旧版迁移</h2>
+            </div>
+          </div>
+          <p class="muted small">所有规则仅保存在本机。支持 v2 JSON 导出与导入，并自动无损迁移旧版 v1（0.12.x）备份文件。</p>
+          <div class="row" style="margin-top: 14px;">
+            <button id="btn-export" type="button"><span data-icon="download"></span>导出 JSON 备份</button>
+            <button id="btn-import-replace" type="button"><span data-icon="upload"></span>导入覆盖配置</button>
+            <button id="btn-import-merge" type="button"><span data-icon="plus"></span>导入合并规则</button>
+            <button id="btn-reset" type="button" class="danger"><span data-icon="trash"></span>恢复默认配置</button>
+            <input id="file-import" type="file" accept="application/json,.json" hidden>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div class="panel-head-title">
+              <span data-icon="zap"></span>
+              <h2>快捷操作与键盘热键</h2>
+            </div>
+          </div>
+          <div class="shortcut-grid">
+            <div class="shortcut-item"><span>B 站页面 · 临时透视被拦截项</span><kbd>Alt + Shift + F</kbd></div>
+            <div class="shortcut-item"><span>B 站页面 · 进入 / 退出多选</span><kbd>Alt + Shift + S</kbd></div>
+            <div class="shortcut-item"><span>B 站页面 · 打开活动拦截面板</span><kbd>Alt + Shift + A</kbd></div>
+            <div class="shortcut-item"><span>B 站页面 · 暂停 / 恢复过滤</span><kbd>Alt + Shift + P</kbd></div>
+            <div class="shortcut-item"><span>卡片快捷操作 · 悬停显示 ×UP / ×词</span><kbd>Alt + 点「滤」多选</kbd></div>
+            <div class="shortcut-item"><span>管理台 · 搜索 / 新建 / 切页签</span><kbd>/</kbd> <kbd>N</kbd> <kbd>1–4</kbd></div>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <!-- UNIFIED V2 RULE BUILDER DIALOG -->
+  <dialog id="rule-dialog" class="modal wide-modal">
+    <form id="rule-form" method="dialog">
+      <header class="modal-head">
+        <h2 id="rule-dialog-title">新建规则</h2>
+        <button id="rule-close" type="button" class="icon-btn subtle-icon" aria-label="关闭"></button>
+      </header>
+      <div class="modal-body">
+        <div id="rule-error" class="alert-error" hidden></div>
+
+        <div id="rf-preset-bar" class="preset-bar">
+          <span>快捷模板：</span>
+          <button type="button" class="preset-chip" data-preset="keyword">关键词 + 排除词</button>
+          <button type="button" class="preset-chip" data-preset="clipper">屏蔽切片 / 搬运号</button>
+          <button type="button" class="preset-chip" data-preset="lowview">低播标题党</button>
+          <button type="button" class="preset-chip" data-preset="similar">相似标题组</button>
+          <button type="button" class="preset-chip" data-preset="score">多证据加权评分</button>
+        </div>
+
+        <div class="grid-3">
+          <div class="field">
+            <label for="rf-name">规则名称（留空自动命名）</label>
+            <input id="rf-name" type="text" maxlength="100" placeholder="例如：屏蔽低质切片号">
+          </div>
+          <div class="field">
+            <label for="rf-action">触发动作</label>
+            <select id="rf-action">
+              <option value="block">屏蔽</option>
+              <option value="allow">优先放行（白名单）</option>
+              <option value="quota">内容配额（每页限量）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="rf-priority">优先级（-100 ~ 100）</label>
+            <input id="rf-priority" type="number" min="-100" max="100" value="0">
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="field">
+            <label for="rf-match-mode">多条件组合方式</label>
+            <select id="rf-match-mode">
+              <option value="any">满足任一条件（OR）</option>
+              <option value="all">同时满足全部条件（AND）</option>
+              <option value="score">加权评分达到阈值</option>
+            </select>
+          </div>
+          <div id="rf-score-wrap" class="field" hidden>
+            <label for="rf-min-score">触发最低评分</label>
+            <input id="rf-min-score" type="number" step="0.5" min="0.1" max="100" value="2">
+          </div>
+          <div id="rf-limit-wrap" class="field" hidden>
+            <label for="rf-limit">每页最多保留条数（1-100）</label>
+            <input id="rf-limit" type="number" min="1" max="100" value="2">
+          </div>
+          <div id="rf-cooldown-wrap" class="field">
+            <label for="rf-cooldown">冷却到期</label>
+            <select id="rf-cooldown">
+              <option value="none">永久有效</option>
+              <option value="keep">保持原冷却时间</option>
+              <option value="1">1 天后自动失效</option>
+              <option value="7">7 天后自动失效</option>
+              <option value="30">30 天后自动失效</option>
+            </select>
+          </div>
+        </div>
+
+        <details id="sec-text" class="editor-section" open>
+          <summary><span>1. 文本匹配（关键词 + 正则 + 繁简与英文词边界）</span><span id="badge-text" class="section-badge" hidden></span></summary>
+          <div class="detail-body">
+            <div class="grid-2">
+              <div class="field">
+                <label for="rf-terms">关键词（每行或逗号分隔）</label>
+                <textarea id="rf-terms" rows="3" placeholder="AI&#10;原神&#10;开箱"></textarea>
+              </div>
+              <div class="field">
+                <label for="rf-regex">正则表达式（每行一条，支持 /pattern/iu）</label>
+                <textarea id="rf-regex" rows="3" placeholder="/第\d+次.*破防/iu"></textarea>
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="rf-text-mode">多词/正则关系</label>
+                <select id="rf-text-mode">
+                  <option value="any">任意一条命中</option>
+                  <option value="all">全部同时命中</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>匹配字段</label>
+                <div id="rf-text-fields" class="check-group"></div>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <details id="sec-author" class="editor-section">
+          <summary><span>2. UP 主匹配（UID / 精确名称 / 名称模式或正则）</span><span id="badge-author" class="section-badge" hidden></span></summary>
+          <div class="detail-body grid-3">
+            <div class="field">
+              <label for="rf-author-uids">UID 或空间链接（每行一个）</label>
+              <textarea id="rf-author-uids" rows="2" placeholder="123456&#10;https://space.bilibili.com/123456"></textarea>
+            </div>
+            <div class="field">
+              <label for="rf-author-names">精确昵称（每行一个）</label>
+              <textarea id="rf-author-names" rows="2"></textarea>
+            </div>
+            <div class="field">
+              <label for="rf-author-patterns">昵称模式 / 正则（如：切片、/搬运|精选/i）</label>
+              <textarea id="rf-author-patterns" rows="2" placeholder="切片&#10;/搬运|合集/i"></textarea>
+            </div>
+          </div>
+        </details>
+
+        <details id="sec-content" class="editor-section">
+          <summary><span>3. 分区标签 / 相似样本 / 内容编号 / 特殊类型 / 智能识别</span><span id="badge-content" class="section-badge" hidden></span></summary>
+          <div class="detail-body">
+            <div class="grid-2">
+              <div class="field">
+                <label for="rf-tags">分区名或公开标签（自动匹配网络分区 tname）</label>
+                <textarea id="rf-tags" rows="2" placeholder="鬼畜调教&#10;情感"></textarea>
+              </div>
+              <div class="field">
+                <label for="rf-tag-mode">多标签关系</label>
+                <select id="rf-tag-mode">
+                  <option value="any">命中任一标签/分区</option>
+                  <option value="all">同时包含全部标签</option>
+                </select>
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="rf-samples">参考相似标题（每行一个，最多 20 条）</label>
+                <textarea id="rf-samples" rows="3"></textarea>
+              </div>
+              <div class="field">
+                <label for="rf-sample-threshold">相似度阈值：<strong id="rf-threshold-label">72%</strong></label>
+                <input id="rf-sample-threshold" type="range" min="50" max="98" value="72">
+                <label for="rf-content-ids" style="margin-top: 8px;">指定内容编号 / 链接（BV/av/ep/ss/mc/live）</label>
+                <textarea id="rf-content-ids" rows="2" placeholder="BV1xx411c7mD"></textarea>
+              </div>
+            </div>
+            <div class="field">
+              <label>特殊推荐卡片类型</label>
+              <div id="rf-categories" class="check-group"></div>
+            </div>
+            <div class="field">
+              <label>内置精准智能识别器</label>
+              <div id="rf-heuristics" class="check-group"></div>
+            </div>
+          </div>
+        </details>
+
+        <details id="sec-exclude" class="editor-section">
+          <summary><span>4. 排除条件（命中任一排除项时跳过本规则）</span><span id="badge-exclude" class="section-badge" hidden></span></summary>
+          <div class="detail-body grid-2">
+            <div class="field">
+              <label for="rf-ex-terms">排除关键词</label>
+              <textarea id="rf-ex-terms" rows="2"></textarea>
+            </div>
+            <div class="field">
+              <label for="rf-ex-regex">排除正则</label>
+              <textarea id="rf-ex-regex" rows="2"></textarea>
+            </div>
+            <div class="field">
+              <label for="rf-ex-tags">排除标签 / 分区</label>
+              <textarea id="rf-ex-tags" rows="2"></textarea>
+            </div>
+            <div class="field">
+              <label for="rf-ex-samples">保留参考标题（反例样本）</label>
+              <textarea id="rf-ex-samples" rows="2"></textarea>
+            </div>
+          </div>
+        </details>
+
+        <details id="sec-filters" class="editor-section">
+          <summary><span>5. 页面范围与数值前置条件（O(1) 快速剪枝）</span><span id="badge-filters" class="section-badge" hidden></span></summary>
+          <div class="detail-body">
+            <div class="field">
+              <label>生效页面范围</label>
+              <div id="rf-scopes" class="check-group"></div>
+            </div>
+            <div class="grid-4">
+              <div class="field"><label for="rf-dur-min">最短时长（分）</label><input id="rf-dur-min" type="number" step="0.5" min="0"></div>
+              <div class="field"><label for="rf-dur-max">最长时长（分）</label><input id="rf-dur-max" type="number" step="0.5" min="0"></div>
+              <div class="field"><label for="rf-views-min">最少播放量</label><input id="rf-views-min" type="number" min="0"></div>
+              <div class="field"><label for="rf-views-max">最多播放量</label><input id="rf-views-max" type="number" min="0"></div>
+              <div class="field"><label for="rf-dm-min">最少弹幕数</label><input id="rf-dm-min" type="number" min="0"></div>
+              <div class="field"><label for="rf-dm-max">最多弹幕数</label><input id="rf-dm-max" type="number" min="0"></div>
+              <div class="field"><label for="rf-like-min">最低点赞率（%）</label><input id="rf-like-min" type="number" step="0.5" min="0" max="100"></div>
+              <div class="field"><label for="rf-like-max">最高点赞率（%）</label><input id="rf-like-max" type="number" step="0.5" min="0" max="100"></div>
+            </div>
+          </div>
+        </details>
+
+        <details class="editor-section">
+          <summary><span>6. 实时诊断测试与真页试跑</span></summary>
+          <div class="detail-body">
+            <div class="grid-3">
+              <input id="rt-title" type="text" placeholder="测试标题">
+              <input id="rt-author" type="text" placeholder="测试 UP 主昵称">
+              <input id="rt-uid" type="text" placeholder="测试 UID">
+              <input id="rt-tname" type="text" placeholder="测试分区（如 科技）">
+              <input id="rt-tags" type="text" placeholder="测试标签（逗号分隔）">
+              <input id="rt-duration" type="text" placeholder="时长（如 12:30）">
+              <input id="rt-views" type="text" placeholder="播放量（如 2.3万）">
+              <input id="rt-vid" type="text" placeholder="内容编号（如 BV1xx411c7mD）">
+              <select id="rt-scope">
+                <option value="home">首页</option>
+                <option value="search">搜索结果</option>
+                <option value="related">相关推荐</option>
+                <option value="popular">热门与榜单</option>
+              </select>
+              <select id="rt-category">
+                <option value="">普通视频</option>
+                <option value="live">直播</option>
+                <option value="ad">广告/商单</option>
+                <option value="bangumi">番剧</option>
+                <option value="vertical">竖屏</option>
+              </select>
+              <button id="rule-test-btn" type="button">测试单条样例</button>
+            </div>
+            <div id="rule-test-output" class="test-result" hidden></div>
+
+            <div class="row" style="margin-top: 8px;">
+              <select id="rule-trial-tab" aria-label="试跑页面" style="flex: 1;"></select>
+              <button id="rule-trial-btn" type="button">用草稿试跑该页面</button>
+            </div>
+            <div id="rule-trial-output"></div>
+          </div>
+        </details>
+      </div>
+      <footer class="modal-foot">
+        <button id="rule-cancel" type="button">取消</button>
+        <button id="rule-save-btn" type="submit" class="primary">保存规则</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- PROFILE DIALOG -->
+  <dialog id="profile-dialog" class="modal">
+    <form id="profile-form" method="dialog">
+      <header class="modal-head"><h2 id="profile-dialog-title">新建配置档</h2></header>
+      <div class="modal-body">
+        <div id="profile-error" class="alert-error" hidden></div>
+        <div class="field">
+          <label for="profile-name">配置档名称</label>
+          <input id="profile-name" type="text" maxlength="40" required>
+        </div>
+      </div>
+      <footer class="modal-foot">
+        <button id="profile-cancel" type="button">取消</button>
+        <button type="submit" class="primary">保存</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- BULK REVISION DIALOG -->
+  <dialog id="revision-dialog" class="modal">
+    <form id="revision-form" method="dialog">
+      <header class="modal-head">
+        <h2>批量调整规则动作</h2>
+        <button id="revision-close" type="button" class="icon-btn subtle-icon" aria-label="关闭"></button>
+      </header>
+      <div class="modal-body">
+        <div id="revision-error" class="alert-error" hidden></div>
+        <p id="revision-summary" class="muted small"></p>
+        <div class="field">
+          <label for="revision-operation">调整为</label>
+          <select id="revision-operation">
+            <option value="quota">内容配额</option>
+            <option value="block">永久屏蔽</option>
+            <option value="cooldown">设为临时冷却</option>
+            <option value="extend-cooldown">延长已有冷却</option>
+            <option value="permanent">将已有冷却转为永久</option>
+          </select>
+        </div>
+        <div id="revision-limit-field" class="field">
+          <label for="revision-limit">每页最多保留条数</label>
+          <input id="revision-limit" type="number" min="1" max="100" value="2">
+        </div>
+        <div id="revision-days-field" class="field" hidden>
+          <label for="revision-days">冷却天数</label>
+          <select id="revision-days">
+            <option value="1">1 天</option>
+            <option value="7">7 天</option>
+            <option value="30">30 天</option>
+          </select>
+          <p id="revision-days-description" class="muted small"></p>
+        </div>
+      </div>
+      <footer class="modal-foot">
+        <button id="revision-cancel" type="button">取消</button>
+        <button id="revision-submit" type="submit" class="primary">应用调整</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- PAGE TRIAL DIALOG -->
+  <dialog id="trial-dialog" class="modal wide-modal">
+    <header class="modal-head">
+      <h2>整页试跑对比</h2>
+      <button id="trial-close" type="button" class="icon-btn subtle-icon" aria-label="关闭"></button>
+    </header>
+    <div class="modal-body">
+      <div id="trial-error" class="alert-error" hidden></div>
+      <p id="trial-selection" class="muted small"></p>
+      <div class="grid-3">
+        <div class="field">
+          <label for="trial-mode">试跑模式</label>
+          <select id="trial-mode">
+            <option value="current">查看当前配置效果</option>
+            <option value="profile">比较另一个配置档</option>
+            <option value="enable">试跑启用所选规则</option>
+            <option value="disable">试跑停用所选规则</option>
+          </select>
+        </div>
+        <div id="trial-profile-field" class="field" hidden>
+          <label for="trial-profile">目标配置档</label>
+          <select id="trial-profile"></select>
+        </div>
+        <div class="field">
+          <label for="trial-tab">目标 B 站页面</label>
+          <div class="row">
+            <select id="trial-tab" style="flex: 1;"></select>
+            <button id="trial-refresh" type="button">刷新</button>
+          </div>
+        </div>
+      </div>
+      <div class="row" style="margin: 8px 0;">
+        <button id="trial-run" type="button" class="primary">读取页面并试跑</button>
+        <button id="trial-apply" type="button" disabled hidden>应用</button>
+      </div>
+      <div id="trial-results"></div>
+    </div>
+    <footer class="modal-foot">
+      <button id="trial-cancel" type="button">关闭</button>
+    </footer>
+  </dialog>
+
+  <div id="notice" hidden role="status"></div>
+  <script type="module" src="dashboard.js"></script>
+</body>
+</html>

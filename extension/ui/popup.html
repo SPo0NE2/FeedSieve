@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>FeedSieve · 内容滤镜</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="popup">
+  <header class="popup-header">
+    <div class="brand">
+      <svg class="brand-mark" width="34" height="34" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="fs-popup-grad" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#14b8a6"/>
+            <stop offset="100%" stop-color="#0f766e"/>
+          </linearGradient>
+        </defs>
+        <rect width="40" height="40" rx="11" fill="url(#fs-popup-grad)"/>
+        <path d="M10.5 13h19M13.8 20h12.4M17.2 27h5.6" stroke="#fff" stroke-width="2.9" stroke-linecap="round"/>
+      </svg>
+      <div><strong>FeedSieve</strong><small>内容滤镜</small></div>
+    </div>
+    <button id="popup-theme-btn" type="button" class="icon-btn" aria-label="切换明暗主题" title="切换明暗主题"></button>
+  </header>
+
+  <div class="profile-picker">
+    <label for="profile-select">当前配置档</label>
+    <select id="profile-select" disabled></select>
+  </div>
+
+  <section id="popup-hero" class="hero">
+    <div class="hero-content">
+      <h2 id="status">正在连接…</h2>
+      <p id="site-status">读取当前页面状态</p>
+    </div>
+    <button id="power" class="power" aria-label="切换全部过滤" aria-pressed="true" disabled>
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v8M7.5 5.5a8 8 0 1 0 9 0" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/></svg>
+    </button>
+  </section>
+
+  <div class="stats">
+    <div class="stat">
+      <strong id="blocked">—</strong>
+      <span>本页已拦截</span>
+    </div>
+    <div class="stat">
+      <strong id="rules">—</strong>
+      <span>启用中的规则</span>
+    </div>
+  </div>
+
+  <div class="popup-scopes">
+    <div class="popup-scopes-head">
+      <span>B 站页面生效范围</span>
+      <span id="popup-scope-count" class="tabular"></span>
+    </div>
+    <div id="popup-scope-pills" class="popup-scope-pills"></div>
+  </div>
+
+  <div class="popup-actions">
+    <div class="popup-actions-row">
+      <button id="activity" type="button">查看本页拦截与放行</button>
+      <button id="popup-select" type="button" disabled title="在当前 B 站页面进入多选模式">多选</button>
+    </div>
+    <button id="manage" type="button" class="primary">打开规则管理</button>
+  </div>
+
+  <p class="hint">点击卡片左上角「滤」快速添加规则，或在右下角查看拦截原因。</p>
+  <footer class="popup-footer">规则仅保存在本机 · FeedSieve</footer>
+  <div id="notice" hidden role="status"></div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
