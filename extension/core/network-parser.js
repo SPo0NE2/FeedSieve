@@ -1,5 +1,6 @@
 import { canonicalContentId, parseContentLink, isAdLink } from "./video.js";
 import { parseDuration, parseCompactNumber } from "./text.js";
+import { zoneNameFromTid } from "./bilibili-zones.js";
 
 const FEED_API_PATTERNS = [
   { scope: "home", kind: "home-rcmd", re: /\/x\/web-interface\/(?:wbi\/)?index\/top\/(?:feed\/)?rcmd(?:\?|$)/u },
@@ -83,7 +84,7 @@ function normalizeRawArchive(raw, scope) {
     danmaku,
     likes,
     pubdate: Number.isFinite(Number(raw.pubdate)) ? Number(raw.pubdate) : null,
-    tname: String(raw.tname || raw.typename || "").trim().slice(0, 60),
+    tname: String(raw.tname || raw.typename || zoneNameFromTid(raw.tid) || "").trim().slice(0, 60),
     desc: stripHtmlTags(raw.desc || raw.description || "").slice(0, 512),
     rcmdReason: rcmdReason.slice(0, 120),
     isAd,

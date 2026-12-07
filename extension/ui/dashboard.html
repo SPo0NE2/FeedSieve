@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>FeedSieve 2.0 · 内容滤镜管理台</title>
+  <title>FeedSieve 2.1 · 内容滤镜管理台</title>
   <link rel="stylesheet" href="ui.css">
 </head>
 <body class="dashboard">
@@ -24,7 +24,7 @@
           </svg>
           <div>
             <strong>FeedSieve</strong>
-            <small>内容滤镜 · v2.0</small>
+            <small>内容滤镜 · v2.1</small>
           </div>
         </div>
       </div>
@@ -116,7 +116,7 @@
             </div>
             <span class="muted small">支持关键词、<code>/正则/i</code>、UP 主 UID/模式、分区标签或内容链接</span>
           </div>
-          <form id="quick-add-form" class="quick-form">
+          <form id="quick-add-form" class="quick-form" novalidate>
             <select id="qa-kind" aria-label="快捷类型">
               <option value="keywords">标题关键词（繁简/词边界）</option>
               <option value="regex">标题正则表达式</option>
@@ -134,6 +134,24 @@
             </select>
             <button type="submit" class="primary"><span data-icon="plus"></span>添加</button>
           </form>
+        </article>
+
+        <article class="panel" id="zone-picker-panel">
+          <div class="panel-head">
+            <div class="panel-head-title">
+              <span data-icon="tag"></span>
+              <h2>B 站分区 / 热门标签 / 场景包一键屏蔽</h2>
+            </div>
+            <div class="seg-tabs" id="zone-picker-tabs" role="tablist">
+              <button type="button" class="seg-tab active" data-zp-tab="zones">B 站分区</button>
+              <button type="button" class="seg-tab" data-zp-tab="tags">热门标签</button>
+              <button type="button" class="seg-tab" data-zp-tab="packs">场景预设包</button>
+            </div>
+          </div>
+          <p id="zone-picker-hint" class="muted small" style="margin-bottom: 12px;">
+            点选任意 B 站大分区（自动覆盖全部子分区）或具体子分区即可一键切换屏蔽，无需手动记名称。
+          </p>
+          <div id="zone-picker-body"></div>
         </article>
 
         <div class="two-col">
@@ -369,7 +387,7 @@
 
   <!-- UNIFIED V2 RULE BUILDER DIALOG -->
   <dialog id="rule-dialog" class="modal wide-modal">
-    <form id="rule-form" method="dialog">
+    <form id="rule-form" method="dialog" novalidate>
       <header class="modal-head">
         <h2 id="rule-dialog-title">新建规则</h2>
         <button id="rule-close" type="button" class="icon-btn subtle-icon" aria-label="关闭"></button>
@@ -380,6 +398,7 @@
         <div id="rf-preset-bar" class="preset-bar">
           <span>快捷模板：</span>
           <button type="button" class="preset-chip" data-preset="keyword">关键词 + 排除词</button>
+          <button type="button" class="preset-chip" data-preset="zone">按 B 站分区 / 标签</button>
           <button type="button" class="preset-chip" data-preset="clipper">屏蔽切片 / 搬运号</button>
           <button type="button" class="preset-chip" data-preset="lowview">低播标题党</button>
           <button type="button" class="preset-chip" data-preset="similar">相似标题组</button>
@@ -416,7 +435,7 @@
           </div>
           <div id="rf-score-wrap" class="field" hidden>
             <label for="rf-min-score">触发最低评分</label>
-            <input id="rf-min-score" type="number" step="0.5" min="0.1" max="100" value="2">
+            <input id="rf-min-score" type="number" step="0.5" min="0.5" max="100" value="2">
           </div>
           <div id="rf-limit-wrap" class="field" hidden>
             <label for="rf-limit">每页最多保留条数（1-100）</label>
@@ -486,8 +505,8 @@
           <div class="detail-body">
             <div class="grid-2">
               <div class="field">
-                <label for="rf-tags">分区名或公开标签（自动匹配网络分区 tname）</label>
-                <textarea id="rf-tags" rows="2" placeholder="鬼畜调教&#10;情感"></textarea>
+                <label for="rf-tags">分区名或公开标签（支持大分区自动覆盖子分区，可点下方快捷填入）</label>
+                <textarea id="rf-tags" rows="2" placeholder="音乐&#10;歌单&#10;鬼畜调教"></textarea>
               </div>
               <div class="field">
                 <label for="rf-tag-mode">多标签关系</label>
@@ -497,6 +516,7 @@
                 </select>
               </div>
             </div>
+            <div id="rf-zone-quick-picker" class="zone-quick-box"></div>
             <div class="grid-2">
               <div class="field">
                 <label for="rf-samples">参考相似标题（每行一个，最多 20 条）</label>
@@ -550,14 +570,14 @@
               <div id="rf-scopes" class="check-group"></div>
             </div>
             <div class="grid-4">
-              <div class="field"><label for="rf-dur-min">最短时长（分）</label><input id="rf-dur-min" type="number" step="0.5" min="0"></div>
-              <div class="field"><label for="rf-dur-max">最长时长（分）</label><input id="rf-dur-max" type="number" step="0.5" min="0"></div>
+              <div class="field"><label for="rf-dur-min">最短时长（分）</label><input id="rf-dur-min" type="number" step="any" min="0"></div>
+              <div class="field"><label for="rf-dur-max">最长时长（分）</label><input id="rf-dur-max" type="number" step="any" min="0"></div>
               <div class="field"><label for="rf-views-min">最少播放量</label><input id="rf-views-min" type="number" min="0"></div>
               <div class="field"><label for="rf-views-max">最多播放量</label><input id="rf-views-max" type="number" min="0"></div>
               <div class="field"><label for="rf-dm-min">最少弹幕数</label><input id="rf-dm-min" type="number" min="0"></div>
               <div class="field"><label for="rf-dm-max">最多弹幕数</label><input id="rf-dm-max" type="number" min="0"></div>
-              <div class="field"><label for="rf-like-min">最低点赞率（%）</label><input id="rf-like-min" type="number" step="0.5" min="0" max="100"></div>
-              <div class="field"><label for="rf-like-max">最高点赞率（%）</label><input id="rf-like-max" type="number" step="0.5" min="0" max="100"></div>
+              <div class="field"><label for="rf-like-min">最低点赞率（%）</label><input id="rf-like-min" type="number" step="any" min="0" max="100"></div>
+              <div class="field"><label for="rf-like-max">最高点赞率（%）</label><input id="rf-like-max" type="number" step="any" min="0" max="100"></div>
             </div>
           </div>
         </details>
@@ -608,7 +628,7 @@
 
   <!-- PROFILE DIALOG -->
   <dialog id="profile-dialog" class="modal">
-    <form id="profile-form" method="dialog">
+    <form id="profile-form" method="dialog" novalidate>
       <header class="modal-head"><h2 id="profile-dialog-title">新建配置档</h2></header>
       <div class="modal-body">
         <div id="profile-error" class="alert-error" hidden></div>
@@ -626,7 +646,7 @@
 
   <!-- BULK REVISION DIALOG -->
   <dialog id="revision-dialog" class="modal">
-    <form id="revision-form" method="dialog">
+    <form id="revision-form" method="dialog" novalidate>
       <header class="modal-head">
         <h2>批量调整规则动作</h2>
         <button id="revision-close" type="button" class="icon-btn subtle-icon" aria-label="关闭"></button>

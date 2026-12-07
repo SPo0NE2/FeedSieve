@@ -1,6 +1,10 @@
 import {
   PAGE_SCOPES, PROMOTION_CATEGORIES, RULE_ACTIONS, SCHEMA_VERSION, validateRule
 } from "../core/model.js";
+import {
+  BILIBILI_ZONES, POPULAR_TAG_GROUPS, SCENARIO_PACKS,
+  canonicalZoneToken, isKnownBilibiliZone
+} from "../core/bilibili-zones.js";
 import { compileRuleset } from "../core/compiler.js";
 import { consolidateRules } from "../core/rule-operations.js";
 import { terms, validateRegexList } from "../core/text.js";
@@ -67,6 +71,8 @@ let currentTab = "overview";
 let activeKindFilter = "all";
 let groupedView = true;
 let importMode = "replace";
+let zonePickerTab = "zones";
+let selectedParentZone = BILIBILI_ZONES[0].name;
 
 const $ = id => document.querySelector(`#${id}`);
 
@@ -286,6 +292,223 @@ function renderOverview() {
   $("ov-net-prefilter").checked = s.metadata.preFilterNetwork;
   $("ov-net-prefilter").disabled = !s.metadata.networkIntercept;
   $("ov-tag-api").checked = s.metadata.enabled;
+  renderZonePicker();
+}
+
+const QUICK_ZONE_RULE_ID = "quick-zones-tags";
+const ZP_HINTS = {
+  zones: "点选任意 B 站大分区（自动覆盖全部子分区）或具体子分区即可一键切换屏蔽，无需手动记名称。",
+  tags: "点选高频公开标签即可一键加入屏蔽；启用标签后会自动开启公开标签补全（带跨页缓存与限速保护）。",
+  packs: "针对 B 站常见干扰场景打包的组合规则（含升级版多信号智能算法，不依赖标签也能精准识别长歌单）。"
+};
+
+document.querySelectorAll("#zone-picker-tabs [data-zp-tab]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    zonePickerTab = btn.dataset.zpTab;
+    document.querySelectorAll("#zone-picker-tabs [data-zp-tab]").forEach(b => {
+      b.classList.toggle("active", b.dataset.zpTab === zonePickerTab);
+    });
+    if ($("zone-picker-hint")) $("zone-picker-hint").textContent = ZP_HINTS[zonePickerTab] || "";
+    renderZonePicker();
+  });
+});
+
+function getActiveBlockedTagTokens() {
+  const tokens = new Set();
+  const now = Date.now();
+  for (const rule of state.rules) {
+    if (!rule.enabled || rule.action !== "block") continue;
+    if (rule.expiresAt !== undefined && rule.expiresAt <= now) continue;
+    if (rule.matchMode === "all" || rule.matchMode === "score") continue;
+    if (rule.exclude || rule.filters) continue;
+    const include = rule.match?.tags?.include;
+    if (!include?.length || rule.match.tags.mode === "all") continue;
+    for (const tag of include) {
+      const norm = canonicalZoneToken(tag);
+      if (norm) tokens.add(norm);
+    }
+  }
+  return tokens;
+}
+
+async function toggleQuickZoneOrTag(token, isZone = false) {
+  const norm = canonicalZoneToken(token);
+  const existingRule = state.rules.find(r => r.id === QUICK_ZONE_RULE_ID);
+  const existingList = existingRule?.match?.tags?.include ? [...existingRule.match.tags.include] : [];
+  const idx = existingList.findIndex(t => canonicalZoneToken(t) === norm);
+
+  if (idx >= 0) {
+    existingList.splice(idx, 1);
+    if (existingList.length === 0) {
+      setState(await request("DELETE_RULE", { id: QUICK_ZONE_RULE_ID }));
+    } else {
+      const updated = validateRule({
+        ...existingRule,
+        enabled: true,
+        match: { tags: { include: existingList, mode: "any" } }
+      });
+      setState(await request("SAVE_RULE", { rule: updated }));
+    }
+    showNotice(`已取消屏蔽「${token}」。`);
+    return;
+  }
+
+  // If already blocked by another custom rule, navigate to rules tab with search
+  const activeTokens = getActiveBlockedTagTokens();
+  if (activeTokens.has(norm)) {
+    showNotice(`「${token}」已在其他自定义规则中生效，请在「规则库」中调整。`);
+    return;
+  }
+
+  existingList.push(token);
+  const nextRule = validateRule({
+    id: QUICK_ZONE_RULE_ID,
+    name: existingRule?.name || "B 站分区 / 标签快捷屏蔽",
+    enabled: true,
+    action: "block",
+    matchMode: "any",
+    match: { tags: { include: existingList, mode: "any" } }
+  });
+  let nextState = await request("SAVE_RULE", { rule: nextRule });
+
+  // Automatically enable public tag API when user clicks a non-zone tag (or if desired)
+  let autoEnabledTagApi = false;
+  if (!isZone && !isKnownBilibiliZone(token) && !nextState.settings.metadata?.enabled) {
+    nextState = await request("PATCH_SETTINGS", {
+      patch: { metadata: { ...nextState.settings.metadata, enabled: true } }
+    });
+    autoEnabledTagApi = true;
+  }
+
+  setState(nextState);
+  showNotice(
+    autoEnabledTagApi
+      ? `已屏蔽标签「${token}」，并自动开启公开标签 API 补全。`
+      : isZone
+        ? `已一键屏蔽 B 站分区「${token}」。`
+        : `已一键屏蔽标签「${token}」。`
+  );
+}
+
+function renderZonePicker() {
+  const body = $("zone-picker-body");
+  if (!body || !state) return;
+
+  const blockedTokens = getActiveBlockedTagTokens();
+
+  if (zonePickerTab === "zones") {
+    const strip = element("div", undefined, "zone-parent-strip");
+    for (const zone of BILIBILI_ZONES) {
+      const parentNorm = canonicalZoneToken(zone.name);
+      const wholeBlocked = blockedTokens.has(parentNorm);
+      const subBlockedCount = zone.subs.filter(s => blockedTokens.has(canonicalZoneToken(s.name))).length;
+      const hasAny = wholeBlocked || subBlockedCount > 0;
+      const btn = element(
+        "button",
+        undefined,
+        `zone-parent-btn${selectedParentZone === zone.name ? " selected" : ""}${hasAny ? " has-blocked" : ""}`
+      );
+      btn.type = "button";
+      if (hasAny) btn.append(element("span", undefined, "zone-parent-dot"));
+      const countText = wholeBlocked ? "全区" : subBlockedCount > 0 ? `${subBlockedCount}` : "";
+      btn.append(element("span", countText ? `${zone.name} · ${countText}` : zone.name));
+      btn.addEventListener("click", () => {
+        selectedParentZone = zone.name;
+        renderZonePicker();
+      });
+      strip.append(btn);
+    }
+
+    const activeZone = BILIBILI_ZONES.find(z => z.name === selectedParentZone) || BILIBILI_ZONES[0];
+    const parentNorm = canonicalZoneToken(activeZone.name);
+    const wholeBlocked = blockedTokens.has(parentNorm);
+
+    const detail = element("div", undefined, "zone-detail-card");
+    const head = element("div", undefined, "zone-detail-head");
+    const titleWrap = element("div");
+    titleWrap.append(
+      element("strong", `${activeZone.name}区（${activeZone.subs.length} 个子分区）`),
+      element("span", wholeBlocked ? " · 已整区屏蔽" : " · 点击下方分区切换", "muted small")
+    );
+    const wholeBtn = element(
+      "button",
+      wholeBlocked ? `✓ 已屏蔽整个「${activeZone.name}」大分区（点击取消）` : `一键屏蔽整个「${activeZone.name}」大分区`,
+      wholeBlocked ? "danger small" : "primary small"
+    );
+    wholeBtn.type = "button";
+    bindAction(wholeBtn, () => toggleQuickZoneOrTag(activeZone.name, true));
+    head.append(titleWrap, wholeBtn);
+
+    const chips = element("div", undefined, "zone-chip-grid");
+    for (const sub of activeZone.subs) {
+      const subNorm = canonicalZoneToken(sub.name);
+      const subBlocked = blockedTokens.has(subNorm);
+      const chipClass = subBlocked ? "zone-chip blocked" : wholeBlocked ? "zone-chip covered" : "zone-chip";
+      const prefix = subBlocked ? "✓ " : wholeBlocked ? "已含 · " : "+ ";
+      const chip = element("button", `${prefix}${sub.name}`, chipClass);
+      chip.type = "button";
+      chip.title = wholeBlocked && !subBlocked
+        ? `已被「${activeZone.name}」大分区覆盖`
+        : `点击${subBlocked ? "取消屏蔽" : "屏蔽"}子分区「${sub.name}」`;
+      bindAction(chip, () => toggleQuickZoneOrTag(sub.name, true));
+      chips.append(chip);
+    }
+
+    detail.append(head, chips);
+    body.replaceChildren(strip, detail);
+    return;
+  }
+
+  if (zonePickerTab === "tags") {
+    const stack = element("div", undefined, "tag-group-stack");
+    for (const grp of POPULAR_TAG_GROUPS) {
+      const row = element("div", undefined, "tag-group-row");
+      row.append(element("span", grp.group, "tag-group-title"));
+      const chips = element("div", undefined, "zone-chip-grid");
+      for (const tag of grp.tags) {
+        const isBlocked = blockedTokens.has(canonicalZoneToken(tag));
+        const chip = element("button", `${isBlocked ? "✓ " : "+ "}#${tag}`, `zone-chip${isBlocked ? " blocked" : ""}`);
+        chip.type = "button";
+        bindAction(chip, () => toggleQuickZoneOrTag(tag, false));
+        chips.append(chip);
+      }
+      row.append(chips);
+      stack.append(row);
+    }
+    body.replaceChildren(stack);
+    return;
+  }
+
+  // Scenario Preset Packs
+  const grid = element("div", undefined, "pack-grid");
+  for (const pack of SCENARIO_PACKS) {
+    const existing = state.rules.find(r => r.id === pack.id);
+    const active = Boolean(existing?.enabled);
+    const card = element("div", undefined, `pack-card${active ? " installed" : ""}`);
+    const top = element("div");
+    top.append(element("strong", pack.name), element("p", pack.desc));
+    const foot = element("div", undefined, "row between");
+    foot.append(element("span", active ? "运行中" : existing ? "已停用" : "未添加", `pill${active ? "" : " neutral"}`));
+    const btn = element("button", active ? "停用" : existing ? "重新启用" : "一键启用", active ? "small" : "primary small");
+    btn.type = "button";
+    bindAction(btn, async () => {
+      if (existing) {
+        const op = active ? "disable" : "enable";
+        const res = await request("BULK_RULES", { ids: [pack.id], operation: op });
+        setState(res.state);
+        showNotice(active ? `已停用场景包「${pack.name}」。` : `已启用场景包「${pack.name}」。`);
+      } else {
+        const rule = validateRule({ id: pack.id, ...pack.rule });
+        const next = await request("SAVE_RULE", { rule });
+        setState(next);
+        showNotice(`已一键启用「${pack.name}」。`);
+      }
+    });
+    foot.append(btn);
+    card.append(top, foot);
+    grid.append(card);
+  }
+  body.replaceChildren(grid);
 }
 
 // Rules list, category chips, grouped view & consolidation

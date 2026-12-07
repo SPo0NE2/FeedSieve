@@ -7,7 +7,7 @@ import {
 
 export { normalizeTitle, normalizePhrase, parseDuration, parseCompactNumber, extractEpisodeMarker } from "./text.js";
 export { titleSimilarity, buildSimilarityProfile } from "./similarity.js";
-export { musicCompilationEvidence, adPromotionEvidence } from "./heuristics.js";
+export { musicCompilationEvidence, adPromotionEvidence, clickbaitMarketingEvidence } from "./heuristics.js";
 export { compileRuleset, prepareItem } from "./compiler.js";
 
 function findBestBucketMatch(prepared, bucket) {

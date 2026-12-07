@@ -110,6 +110,7 @@
       danmaku: typeof (stat.danmaku ?? raw.video_review) === "number" ? (stat.danmaku ?? raw.video_review) : null,
       likes: typeof (stat.like ?? raw.like) === "number" ? (stat.like ?? raw.like) : null,
       pubdate: typeof raw.pubdate === "number" ? raw.pubdate : null,
+      tid: Number.isFinite(Number(raw.tid)) ? Number(raw.tid) : null,
       tname: String(raw.tname || raw.typename || "").trim().slice(0, 60),
       desc: stripHtml(raw.desc || raw.description || "").slice(0, 512),
       rcmdReason: String(typeof raw.rcmd_reason === "string" ? raw.rcmd_reason : raw.rcmd_reason?.content || "").trim().slice(0, 120),

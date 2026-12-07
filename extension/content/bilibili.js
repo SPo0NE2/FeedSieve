@@ -83,7 +83,11 @@ function quickFingerprint(card, scope) {
   const href = primaryLink?.getAttribute("href") || "";
   const titleEl = card.querySelector(".bili-video-card__info--tit, .bili-live-card__info--tit, .info-container .title, .video-name, .info .title, h3, a.title");
   const titleSig = titleEl?.getAttribute("title") || titleEl?.textContent?.slice(0, 64) || "";
-  return `${scope}\0${href}\0${titleSig}`;
+  const durEl = card.querySelector('.bili-video-card__stats__duration, .bili-video-card__stats--duration, span[class*="duration"], .duration, .length');
+  const durSig = durEl?.textContent?.trim() || "";
+  const authorEl = card.querySelector(".bili-video-card__info--author, .bili-live-card__info--author, .up-name__text, .up-name, .upname .name");
+  const authorSig = authorEl?.textContent?.trim().slice(0, 24) || "";
+  return `${scope}\0${href}\0${titleSig}\0${durSig}\0${authorSig}`;
 }
 
 function extractFresh(card, scope) {
@@ -157,7 +161,7 @@ function extractFresh(card, scope) {
     || card.querySelector(".bili-live-card__info--author, .bili-video-card__info--author, .up-name, .upname, .author")
     || authorLink;
 
-  const durationNode = card.querySelector(".bili-video-card__stats__duration, .duration, .length");
+  const durationNode = card.querySelector('.bili-video-card__stats__duration, .bili-video-card__stats--duration, span[class*="duration"], .duration, .length');
   const { views, danmaku } = isLive || floorCard || mediaCard ? { views: null, danmaku: null } : extractStats(card);
 
   const wrapper = scope === "home"

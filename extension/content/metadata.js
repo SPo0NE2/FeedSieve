@@ -1,4 +1,5 @@
 import { canonicalContentId } from "../core/video.js";
+import { zoneNameFromTid } from "../core/bilibili-zones.js";
 
 /**
  * High-efficiency metadata & tag loader with:
@@ -154,7 +155,8 @@ export function createMetadataLoader({
       for (const entry of items) {
         const id = canonicalContentId(entry?.videoId);
         if (!id) continue;
-        netCache.set(id, { ...entry, videoId: id });
+        const resolvedTname = String(entry.tname || zoneNameFromTid(entry.tid) || "").trim().slice(0, 60);
+        netCache.set(id, { ...entry, videoId: id, tname: resolvedTname });
         if (Array.isArray(entry.tags) && entry.tags.length && !tagCache.has(id)) {
           tagCache.set(id, entry.tags.slice(0, 30));
           pendingWrites[id] = entry.tags.slice(0, 30);
@@ -218,6 +220,88 @@ export function createMetadataLoader({
         }
         void pump();
       });
+    },
+
+    /**
+     * On-demand metadata lookup for a single video (used when the user clicks "滤" on a card).
+     * Fetches official partition (`tname`/`tid`) and tags in parallel, caching both locally.
+     */
+    async fetchVideoMeta(videoId) {
+      const cid = canonicalContentId(videoId);
+      if (!/^(?:BV[a-zA-Z0-9]{10}|av\d+)$/u.test(cid)) return null;
+
+      const existingNet = netCache.get(cid);
+      const existingTags = tagCache.get(cid);
+      if (existingNet?.tname && existingTags !== undefined) {
+        return { tname: existingNet.tname, tags: existingTags };
+      }
+
+      const param = cid.startsWith("BV")
+        ? `bvid=${encodeURIComponent(cid)}`
+        : `aid=${cid.slice(2)}`;
+      const localController = new AbortController();
+      const timeout = setTimeout(() => localController.abort(), 5000);
+
+      let tname = existingNet?.tname || "";
+      let tags = existingTags ? [...existingTags] : null;
+
+      try {
+        const tasks = [];
+        if (!tname) {
+          tasks.push(
+            fetchData(`https://api.bilibili.com/x/web-interface/view?${param}`, {
+              credentials: "omit",
+              signal: localController.signal,
+              referrerPolicy: "no-referrer"
+            })
+              .then(r => (r.ok ? r.json() : null))
+              .then(json => {
+                if (json?.code === 0 && json.data) {
+                  tname = String(json.data.tname || zoneNameFromTid(json.data.tid) || "").trim().slice(0, 60);
+                  const merged = {
+                    ...(netCache.get(cid) || {}),
+                    videoId: cid,
+                    tname,
+                    desc: netCache.get(cid)?.desc || String(json.data.desc || "").slice(0, 512)
+                  };
+                  netCache.set(cid, merged);
+                }
+              })
+              .catch(() => {})
+          );
+        }
+        if (tags === null) {
+          tasks.push(
+            fetchData(`https://api.bilibili.com/x/tag/archive/tags?${param}`, {
+              credentials: "omit",
+              signal: localController.signal,
+              referrerPolicy: "no-referrer"
+            })
+              .then(r => (r.ok ? r.json() : null))
+              .then(json => {
+                if (json?.code === 0 && Array.isArray(json.data)) {
+                  tags = [...new Set(
+                    json.data
+                      .map(t => t?.tag_name)
+                      .filter(t => typeof t === "string")
+                      .map(t => t.trim().slice(0, 100))
+                      .filter(Boolean)
+                  )].slice(0, 30);
+                  tagCache.set(cid, tags);
+                  attempted.add(cid);
+                  pendingWrites[cid] = tags;
+                  scheduleCacheFlush();
+                }
+              })
+              .catch(() => {})
+          );
+        }
+        await Promise.all(tasks);
+        if (tname || tags?.length) onChange?.();
+        return { tname, tags: tags || [] };
+      } finally {
+        clearTimeout(timeout);
+      }
     },
 
     /**

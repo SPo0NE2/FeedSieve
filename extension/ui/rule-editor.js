@@ -1,6 +1,7 @@
 import {
   newId, validateRule, PAGE_SCOPES, PROMOTION_CATEGORIES, HEURISTICS, TEXT_FIELDS
 } from "../core/model.js";
+import { BILIBILI_ZONES, POPULAR_TAG_GROUPS } from "../core/bilibili-zones.js";
 import { parseDuration, parseCompactNumber, terms } from "../core/text.js";
 import { evaluateCompiledRule, compileRule, prepareItem } from "../core/compiler.js";
 import { trialState, compareFeed } from "../core/trial.js";
@@ -22,6 +23,13 @@ const RULE_PRESETS = {
     match: { text: { terms: ["震惊", "千万别"], mode: "any", fields: ["title"] } },
     exclude: { terms: ["科普", "教程"] },
     openSections: ["sec-text", "sec-exclude"]
+  },
+  zone: {
+    name: "屏蔽指定 B 站分区 / 标签",
+    action: "block",
+    matchMode: "any",
+    match: { tags: { include: ["音乐综合", "歌单"], mode: "any" } },
+    openSections: ["sec-content"]
   },
   clipper: {
     name: "屏蔽切片与搬运号",
@@ -112,6 +120,82 @@ export function setupRuleEditor(getState, setState) {
     wrap.append(cb, element("span", info.label));
     return wrap;
   }));
+
+  // Quick Bilibili partition & popular tag chip inserter inside Rule Editor
+  const zoneQuickBox = $("rf-zone-quick-picker");
+  let quickZoneName = BILIBILI_ZONES[0].name;
+
+  function toggleTagInTextarea(token) {
+    const input = $("rf-tags");
+    const list = terms(input.value);
+    const idx = list.findIndex(t => t.toLowerCase() === token.toLowerCase());
+    if (idx >= 0) list.splice(idx, 1);
+    else list.push(token);
+    input.value = list.join("\n");
+    updateSectionBadges();
+    renderZoneQuickPicker();
+  }
+
+  function renderZoneQuickPicker() {
+    if (!zoneQuickBox) return;
+    const currentSet = new Set(terms($("rf-tags").value).map(t => t.toLowerCase()));
+    const bar = element("div", undefined, "zone-quick-bar");
+    bar.append(element("span", "快捷点选 B 站分区：", "muted small"));
+
+    const select = element("select");
+    select.setAttribute("aria-label", "选择 B 站大分区");
+    for (const z of BILIBILI_ZONES) {
+      const opt = element("option", `${z.name}区（${z.subs.length} 个子分区）`);
+      opt.value = z.name;
+      select.append(opt);
+    }
+    const popularOpt = element("option", "热门高频标签");
+    popularOpt.value = "__popular__";
+    select.append(popularOpt);
+    select.value = quickZoneName;
+    select.addEventListener("change", () => {
+      quickZoneName = select.value;
+      renderZoneQuickPicker();
+    });
+    bar.append(select);
+
+    const chips = element("div", undefined, "zone-chip-grid");
+    if (quickZoneName === "__popular__") {
+      for (const grp of POPULAR_TAG_GROUPS) {
+        for (const tag of grp.tags.slice(0, 6)) {
+          const active = currentSet.has(tag.toLowerCase());
+          const btn = element("button", `${active ? "✓ " : "+ "}#${tag}`, `zone-chip${active ? " blocked" : ""}`);
+          btn.type = "button";
+          btn.addEventListener("click", () => toggleTagInTextarea(tag));
+          chips.append(btn);
+        }
+      }
+    } else {
+      const zone = BILIBILI_ZONES.find(z => z.name === quickZoneName) || BILIBILI_ZONES[0];
+      const wholeActive = currentSet.has(zone.name.toLowerCase());
+      const wholeBtn = element("button", `${wholeActive ? "✓ " : "+ "}整个「${zone.name}」大分区`, `zone-chip${wholeActive ? " blocked" : ""}`);
+      wholeBtn.type = "button";
+      wholeBtn.addEventListener("click", () => toggleTagInTextarea(zone.name));
+      chips.append(wholeBtn);
+
+      for (const sub of zone.subs) {
+        const subActive = currentSet.has(sub.name.toLowerCase());
+        const btn = element("button", `${subActive ? "✓ " : "+ "}${sub.name}`, `zone-chip${subActive ? " blocked" : ""}`);
+        btn.type = "button";
+        btn.addEventListener("click", () => toggleTagInTextarea(sub.name));
+        chips.append(btn);
+      }
+    }
+
+    zoneQuickBox.replaceChildren(bar, chips);
+  }
+  $("rf-tags").addEventListener("input", renderZoneQuickPicker);
+
+  function showFormError(error) {
+    errorBox.textContent = error?.message || "规则格式有误，请检查后重试。";
+    errorBox.hidden = false;
+    errorBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
 
   function setBadge(id, count) {
     const el = $(id);
@@ -227,6 +311,7 @@ export function setupRuleEditor(getState, setState) {
     }
 
     syncConditionalVisibility();
+    renderZoneQuickPicker();
   }
 
   // Preset template click handlers
@@ -384,8 +469,7 @@ export function setupRuleEditor(getState, setState) {
           : "未命中：当前测试样例未触发此规则。";
       }
     } catch (error) {
-      errorBox.textContent = error.message;
-      errorBox.hidden = false;
+      showFormError(error);
     }
   });
 
@@ -406,8 +490,7 @@ export function setupRuleEditor(getState, setState) {
       renderTrialResults(trialOutput, diff, `草稿与当前全规则联合试跑（共 ${snapshot.items.length} 条卡片）`);
     } catch (error) {
       if (ticket === draftGen && dialog.open) {
-        errorBox.textContent = error.message;
-        errorBox.hidden = false;
+        showFormError(error);
       }
     } finally {
       btn.disabled = false;
@@ -426,8 +509,7 @@ export function setupRuleEditor(getState, setState) {
       dialog.close();
       showNotice(editingId ? `规则「${rule.name}」已更新。` : `已添加规则「${rule.name}」。`);
     } catch (error) {
-      errorBox.textContent = error.message;
-      errorBox.hidden = false;
+      showFormError(error);
       if (error.code === "VERSION_MISMATCH") showErrorNotice(error);
     } finally {
       submit.disabled = false;

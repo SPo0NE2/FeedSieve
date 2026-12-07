@@ -8,6 +8,7 @@ import {
 import { buildSimilarityProfile, profileSimilarity } from "./similarity.js";
 import { canonicalContentId } from "./video.js";
 import { HEURISTIC_EVALUATORS } from "./heuristics.js";
+import { parentZoneOf, canonicalZoneToken } from "./bilibili-zones.js";
 
 /**
  * Prepares a feed item ONCE for repeated evaluation across all rules and deduplication.
@@ -83,13 +84,19 @@ export function prepareItem(item, now = Date.now()) {
         tagSet = new Set();
         if (Array.isArray(item.tags)) {
           for (const tag of item.tags) {
-            const norm = normalizeTag(tag);
+            const norm = canonicalZoneToken(tag);
             if (norm) tagSet.add(norm);
+            const rawNorm = normalizeTag(tag);
+            if (rawNorm) tagSet.add(rawNorm);
           }
         }
         if (item.tname) {
-          const zone = normalizeTag(item.tname);
+          const zone = canonicalZoneToken(item.tname);
           if (zone) tagSet.add(zone);
+          const rawZone = normalizeTag(item.tname);
+          if (rawZone) tagSet.add(rawZone);
+          const parent = parentZoneOf(item.tname);
+          if (parent) tagSet.add(parent);
         }
       }
       return tagSet;
@@ -164,7 +171,7 @@ export function compileRule(rule, orderIndex = 0) {
   const tags = m.tags?.include?.length
     ? {
         mode: m.tags.mode === "all" ? "all" : "any",
-        include: [...new Set(m.tags.include.map(normalizeTag).filter(Boolean))]
+        include: [...new Set(m.tags.include.map(canonicalZoneToken).filter(Boolean))]
       }
     : null;
 
@@ -191,7 +198,7 @@ export function compileRule(rule, orderIndex = 0) {
     ? {
         terms: (ex.terms || []).map(compileTerm),
         regex: compileRegexList(ex.regex || []),
-        tags: ex.tags?.length ? new Set(ex.tags.map(normalizeTag).filter(Boolean)) : null,
+        tags: ex.tags?.length ? new Set(ex.tags.map(canonicalZoneToken).filter(Boolean)) : null,
         samples: ex.samples?.length
           ? ex.samples.map(raw => ({ raw, profile: buildSimilarityProfile(raw) }))
           : null,

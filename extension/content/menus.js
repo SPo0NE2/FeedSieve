@@ -1,4 +1,5 @@
 import { PROMOTION_CATEGORIES } from "../core/catalog.js";
+import { parentZoneOf } from "../core/bilibili-zones.js";
 import { buildCardRuleDraft } from "../core/rule-drafts.js";
 import { terms, extractTitleTokens } from "../core/text.js";
 import { request } from "../platform/client.js";
@@ -23,8 +24,21 @@ function formatDuration(sec) {
 export function createMenus({
   getState, setState, getItems, getResults, getStats, getPreFiltered,
   selection, temporaryAllowed, view, schedule,
-  getCurrentItem, getShowFiltered, setShowFiltered
+  getCurrentItem, fetchVideoMeta, getShowFiltered, setShowFiltered
 }) {
+  async function ensureTagApiEnabledIfNeeded() {
+    const cur = getState();
+    if (!cur || cur.settings.metadata?.enabled) return false;
+    try {
+      const next = await request("PATCH_SETTINGS", {
+        patch: { metadata: { ...cur.settings.metadata, enabled: true } }
+      });
+      setState(next);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   async function saveWithUndo(rule, successMessage, close = true) {
     const saved = await request("SAVE_RULE_WITH_UNDO", { rule });
     setState(saved.state);
@@ -235,16 +249,6 @@ export function createMenus({
       }));
     }
 
-    if (item.tname) {
-      grid.append(view.button(`屏蔽「${item.tname}」分区`, async () => {
-        try {
-          const fresh = assertCardFresh(item);
-          const rule = buildCardRuleDraft("tag", fresh, { tags: [fresh.tname] });
-          await saveWithUndo(rule, `已屏蔽「${fresh.tname}」分区。`);
-        } catch (error) { view.showDialogError(error); }
-      }));
-    }
-
     if (item.videoId) {
       grid.append(view.button("屏蔽此条内容", async () => {
         try {
@@ -268,6 +272,91 @@ export function createMenus({
     }
 
     view.body.append(grid);
+
+    // Live Bilibili partition & public tags section (with on-demand fetch if missing on homepage card)
+    const isArchiveVideo = /^(?:BV[a-zA-Z0-9]{10}|av\d+)$/u.test(item.videoId || "");
+    if (isArchiveVideo || item.tname || item.tags?.length) {
+      view.body.append(view.element("div", "按 B 站分区 / 标签一键屏蔽", "section-label"));
+      const zoneTagBox = view.element("div", "", "stack");
+      zoneTagBox.style.gap = "8px";
+      view.body.append(zoneTagBox);
+
+      const renderZoneAndTags = (tname, tagsList) => {
+        if (!zoneTagBox.isConnected) return;
+        zoneTagBox.replaceChildren();
+        const zoneRow = view.element("div", "", "row");
+        if (tname) {
+          const parentZone = parentZoneOf(tname);
+          zoneRow.append(view.button(`屏蔽子分区「${tname}」`, async () => {
+            try {
+              const fresh = assertCardFresh(item);
+              const rule = buildCardRuleDraft("tag", fresh, { tags: [tname] });
+              await saveWithUndo(rule, `已屏蔽「${tname}」分区。`);
+            } catch (error) { view.showDialogError(error); }
+          }));
+          if (parentZone && parentZone !== tname.toLowerCase()) {
+            const parentDisplay = parentZone;
+            zoneRow.append(view.button(`屏蔽整个「${parentDisplay}」大分区`, async () => {
+              try {
+                const fresh = assertCardFresh(item);
+                const rule = buildCardRuleDraft("tag", fresh, { tags: [parentDisplay] });
+                await saveWithUndo(rule, `已屏蔽「${parentDisplay}」大分区（含全部子分区）。`);
+              } catch (error) { view.showDialogError(error); }
+            }));
+          }
+          zoneTagBox.append(zoneRow);
+        }
+
+        if (tagsList?.length) {
+          const tagRow = view.element("div", "", "row");
+          for (const tag of tagsList.slice(0, 10)) {
+            const chip = view.button(`+ #${tag}`, async () => {
+              try {
+                const fresh = assertCardFresh(item);
+                const rule = buildCardRuleDraft("tag", fresh, { tags: [tag] });
+                const autoEnabled = await ensureTagApiEnabledIfNeeded();
+                await saveWithUndo(
+                  rule,
+                  autoEnabled
+                    ? `已屏蔽标签「${tag}」，并自动开启公开标签补全。`
+                    : `已屏蔽标签「${tag}」。`
+                );
+              } catch (error) { view.showDialogError(error); }
+            });
+            chip.style.minHeight = "28px";
+            chip.style.padding = "4px 10px";
+            chip.style.fontSize = "12px";
+            chip.style.borderRadius = "999px";
+            tagRow.append(chip);
+          }
+          zoneTagBox.append(tagRow);
+        } else if (!tname) {
+          zoneTagBox.append(view.element("p", "暂未读取到此视频的分区或公开标签。", "muted small"));
+        }
+      };
+
+      if (item.tname || item.tags?.length) {
+        renderZoneAndTags(item.tname, item.tags);
+      }
+      if (isArchiveVideo && fetchVideoMeta && (!item.tname || !item.tags?.length)) {
+        if (!zoneTagBox.children.length) {
+          zoneTagBox.append(view.element("p", "正在读取此视频的 B 站分区与标签…", "muted small"));
+        }
+        void fetchVideoMeta(item.videoId).then(meta => {
+          if (!meta) {
+            if (!item.tname && !item.tags?.length) renderZoneAndTags("", []);
+            return;
+          }
+          const finalTname = meta.tname || item.tname || "";
+          const finalTags = meta.tags?.length ? meta.tags : (item.tags || []);
+          // Also enrich header pills if tname wasn't shown initially
+          if (finalTname && !item.tname && metaRow.isConnected) {
+            metaRow.append(view.element("span", finalTname, "pill"));
+          }
+          renderZoneAndTags(finalTname, finalTags);
+        });
+      }
+    }
 
     view.body.append(view.element("div", "更多操作与放行", "section-label"));
     const extras = view.element("div", "", "row");

@@ -91,6 +91,7 @@ const menus = createMenus({
   view,
   schedule,
   getCurrentItem: item => readCurrentItem(item.card),
+  fetchVideoMeta: videoId => metadata.fetchVideoMeta(videoId),
   getShowFiltered: () => showFiltered,
   setShowFiltered: value => {
     showFiltered = value;

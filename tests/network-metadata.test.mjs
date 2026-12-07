@@ -155,4 +155,30 @@ await test("MetadataLoader：跨页 session 缓存命中零请求 + 风控立即
   assert.ok(changeCalls >= 2);
 });
 
+await test("首页 rcmd 缺失 tname 时通过 tid 自动还原官方分区，且 fetchVideoMeta 按需拉取分区与标签", async () => {
+  const payload = {
+    code: 0,
+    data: {
+      item: [
+        { bvid: "BV5555555555", title: "深夜歌单", tid: 130, tname: "", duration: 1800, owner: { mid: 1, name: "UP" } }
+      ]
+    }
+  };
+  const extracted = extractNetworkMetadata("https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?ps=12", payload);
+  assert.equal(extracted[0].tname, "音乐综合");
+
+  const loader = createMetadataLoader({
+    onChange: () => {},
+    fetch: async url => {
+      if (url.includes("/x/web-interface/view?")) {
+        return { ok: true, status: 200, async json() { return { code: 0, data: { tid: 31, tname: "翻唱", desc: "测试简介" } }; } };
+      }
+      return { ok: true, status: 200, async json() { return { code: 0, data: [{ tag_name: "歌单" }, { tag_name: "emo" }] }; } };
+    }
+  });
+  const meta = await loader.fetchVideoMeta("BV6666666666");
+  assert.equal(meta.tname, "翻唱");
+  assert.deepEqual(meta.tags, ["歌单", "emo"]);
+});
+
 console.log(`\n${passed} network & metadata tests passed.`);

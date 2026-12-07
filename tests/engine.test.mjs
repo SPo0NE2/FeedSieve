@@ -185,4 +185,61 @@ test("配额、同 UP 主配额、explainItem 与整页试跑 compareFeed", () =
   assert.equal(diff.newlyBlocked, 0);
 });
 
+test("升级版长歌单算法：无标签无分区时精准拦截 emo/Hi-Res/古风/曲目连排/音乐号，且正常视频零误杀", () => {
+  const state = defaultState();
+  // Real leaked videos from Bilibili homepage (NO tags, NO tname!)
+  const leakedCompilations = [
+    { key: "m1", site: "bilibili", scope: "home", videoId: "BV1000000001", title: "【许嵩】精选歌单合集《清明雨上》《千百度》《素颜》《断桥残雪》《雅俗共赏...", authorName: "精选Music", duration: 2600 },
+    { key: "m2", site: "bilibili", scope: "home", videoId: "BV1000000002", title: "【emo】“淤青是不会消失的 我偶尔摸摸膝盖还是会痛”", authorName: "略懂听风", duration: 2153 },
+    { key: "m3", site: "bilibili", scope: "home", videoId: "BV1000000003", title: "【Hi-Res】“天冷了，又到了听罗生门的季节”", authorName: "五分荷包蛋", duration: 1986 },
+    { key: "m4", site: "bilibili", scope: "home", videoId: "BV1000000004", title: "【宝藏古风音乐】“捻过花 煮了白 月下举杯敬沧海”", authorName: "清越音乐", duration: 1820 },
+    { key: "m5", site: "bilibili", scope: "home", videoId: "BV1000000005", title: "【重制版】45分钟热门音乐合集", authorName: "音符杂货店", duration: 2736 },
+    { key: "m6", site: "bilibili", scope: "home", videoId: "BV1000000006", title: "《鸳鸯戏》《探故知》《红昭愿》《牵丝戏》《春庭雪》《半壶纱》《琵琶行》《...", authorName: "扒谱狂魔", duration: 1989 },
+    { key: "m7", site: "bilibili", scope: "home", videoId: "BV1000000007", title: "《成都》《南山南》《理想三旬》《七月上》《多情种》《白羊》《安和桥》《虚...", authorName: "心蓝BGM", duration: 1900 },
+    { key: "m8", site: "bilibili", scope: "home", videoId: "BV1000000008", title: "深夜emo音乐合集~我期待的不是雪而且有你的冬天", authorName: "茉莉歌单", duration: 2249 },
+    { key: "m9", site: "bilibili", scope: "home", videoId: "BV1000000009", title: "【古风歌单】“虚度浮生一场梦，辜负人间几度春”", authorName: "青衫客", duration: 2098 }
+  ];
+  const musicRes = evaluateFeed(leakedCompilations, state);
+  leakedCompilations.forEach((item, idx) => {
+    assert.equal(musicRes[idx].action, "block", `应当拦截歌单视频：${item.title}`);
+    assert.equal(musicRes[idx].ruleId, "preset-music");
+  });
+
+  // Normal homepage videos (including long 1.5h game video with 《...》) MUST NOT be false-positived
+  const normalVideos = [
+    { key: "n1", site: "bilibili", scope: "home", videoId: "BV2000000001", title: "窥视你的人偶妈妈回来了！《Time for Bed》隐藏关卡讲解", authorName: "陈子豪大喇叭", duration: 702 },
+    { key: "n2", site: "bilibili", scope: "home", videoId: "BV2000000002", title: "【解说员】这集好吃", authorName: "women51", duration: 1347 },
+    { key: "n3", site: "bilibili", scope: "home", videoId: "BV2000000003", title: "下酒菜商用大袋美食试吃！都是大排档里的销冠，结果到手值不值？", authorName: "食吃货", duration: 525 },
+    { key: "n4", site: "bilibili", scope: "home", videoId: "BV2000000004", title: "恩师再度发起水友挑战赛，只需坚持一百秒即可获得胜利，整场打下来就输了一把", authorName: "木叶的秋战况", duration: 1128 },
+    { key: "n5", site: "bilibili", scope: "home", videoId: "BV2000000005", title: "扮演小镇快递员，但你可以阴暗地偷窥每个人的秘密《快递员汤姆》", authorName: "蹦蹦跳跳", duration: 5512 },
+    { key: "n6", site: "bilibili", scope: "home", videoId: "BV2000000006", title: "萨莉亚11月冬季新品菜单全买一遍", authorName: "美食博主", duration: 624 },
+    { key: "n7", site: "bilibili", scope: "home", videoId: "BV2000000007", title: "【总督少校?】丛林 VS 暗影，弹珠出兵大战", authorName: "战略玩家", duration: 1097 }
+  ];
+  const normalRes = evaluateFeed(normalVideos, state);
+  normalVideos.forEach((item, idx) => {
+    assert.equal(normalRes[idx].action, "keep", `不应误杀正常视频：${item.title} (${normalRes[idx].reason})`);
+  });
+});
+
+test("B 站大分区自动覆盖子分区 + 营销号震惊体识别器", () => {
+  const state = makeState([
+    { id: "zone-music", name: "屏蔽音乐区", action: "block", match: { tags: { include: ["音乐区"], mode: "any" } } },
+    { id: "clickbait", name: "屏蔽营销号", action: "block", match: { heuristics: ["clickbait-marketing"] } }
+  ]);
+  const items = [
+    { key: "z1", site: "bilibili", scope: "home", videoId: "BV3000000001", title: "随便一首歌", tname: "音乐综合" },
+    { key: "z2", site: "bilibili", scope: "home", videoId: "BV3000000002", title: "吉他翻唱", tname: "翻唱" },
+    { key: "z3", site: "bilibili", scope: "home", videoId: "BV3000000003", title: "通关实况", tname: "单机游戏" },
+    { key: "z4", site: "bilibili", scope: "home", videoId: "BV3000000004", title: "震惊！全网疯传的真相大白了！", authorName: "热点观察室" },
+    { key: "z5", site: "bilibili", scope: "home", videoId: "BV3000000005", title: "震惊！手把手源码拆解深入科普原理教程", authorName: "技术大牛" }
+  ];
+  const res = evaluateFeed(items, state);
+  assert.equal(res[0].action, "block");
+  assert.equal(res[1].action, "block");
+  assert.equal(res[2].action, "keep");
+  assert.equal(res[3].action, "block");
+  assert.equal(res[3].ruleId, "clickbait");
+  assert.equal(res[4].action, "keep");
+});
+
 console.log(`\n${passed} engine tests passed.`);

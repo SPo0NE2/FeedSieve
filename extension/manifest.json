@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "FeedSieve · 内容滤镜",
   "description": "高性能哔哩哔哩推荐内容过滤引擎。支持网络层元数据捕获、预编译索引、繁简与词边界匹配、加权相似度、多条件组合及零闪屏去重。",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "minimum_chrome_version": "111",
   "permissions": ["storage", "activeTab"],
   "background": {
