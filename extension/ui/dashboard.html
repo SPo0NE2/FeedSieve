@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>FeedSieve 2.2 · 内容滤镜管理台</title>
+  <title>FeedSieve 2.6 · 内容滤镜管理台</title>
   <link rel="stylesheet" href="ui.css">
 </head>
 <body class="dashboard">
@@ -24,7 +24,7 @@
           </svg>
           <div>
             <strong>FeedSieve</strong>
-            <small>内容滤镜 · v2.2</small>
+            <small>内容滤镜 · v2.6</small>
           </div>
         </div>
       </div>
@@ -38,7 +38,7 @@
           <span id="nav-rules-count" class="badge-count">0</span>
         </button>
         <button type="button" class="nav-btn" data-tab="activity">
-          <span class="nav-btn-label"><span class="nav-icon" data-icon="activity"></span>实时拦截</span>
+          <span class="nav-btn-label"><span class="nav-icon" data-icon="activity"></span>拦截与诊断</span>
           <span id="nav-activity-count" class="badge-count">0</span>
         </button>
         <button type="button" class="nav-btn" data-tab="settings">
@@ -58,27 +58,65 @@
     <main class="main">
       <header class="topbar">
         <div>
-          <h1 id="page-title">概览与引擎</h1>
-          <p id="page-subtitle" class="muted small">预编译索引引擎 + 网络层元数据捕获 + 繁简词边界高精度筛选</p>
+          <h1 id="page-title">快速上手与概览</h1>
+          <p id="page-subtitle" class="muted small">装好即用 · 帮你挡掉 B 站长歌单、AI 漫剧、广告与不想看的内容</p>
         </div>
         <div class="row">
-          <button id="btn-page-trial" type="button"><span data-icon="flask"></span>整页试跑</button>
+          <button id="btn-show-guide" type="button" class="ghost" hidden>使用指引</button>
+          <button id="btn-page-trial" type="button"><span data-icon="flask"></span>试跑预览</button>
           <button id="btn-new-rule" type="button" class="primary"><span data-icon="plus"></span>新建规则</button>
         </div>
       </header>
 
       <!-- TAB 1: OVERVIEW -->
       <section id="tab-overview" class="tab-panel">
+        <article id="quick-guide-panel" class="panel guide-panel">
+          <div class="panel-head">
+            <div class="panel-head-title">
+              <span data-icon="sparkles"></span>
+              <h2>30 秒上手指引（无需懂规则，3 步搞定）</h2>
+            </div>
+            <div class="row">
+              <button id="btn-oneclick-clean" type="button" class="small-btn primary">一键开启省心清净模式</button>
+              <a class="btn-link small-btn" href="https://www.bilibili.com/account/history" target="_blank" rel="noopener noreferrer">清理 B 站历史记录 ↗</a>
+              <button id="btn-hide-guide" type="button" class="small-btn ghost">收起指引</button>
+            </div>
+          </div>
+          <div class="guide-steps">
+            <div class="guide-step">
+              <span class="guide-num">1</span>
+              <div>
+                <strong>装好即用，直接刷 B 站</strong>
+                <p class="muted small">已默认开启长歌单、AI 漫剧与广告拦截，已关注的 UP 主、公开课和正常高互动长视频不会误杀。</p>
+              </div>
+            </div>
+            <div class="guide-step">
+              <span class="guide-num">2</span>
+              <div>
+                <strong>遇到不想看的点「×厌」</strong>
+                <p class="muted small">鼠标移到视频卡片左上角，点 <b>×厌</b> 即可秒屏蔽（登录时同步反馈 B 站不感兴趣）；累计点 <b>3 次</b> 自动学会同类特征。</p>
+              </div>
+            </div>
+            <div class="guide-step">
+              <span class="guide-num">3</span>
+              <div>
+                <strong>整类不想看？下面点一下</strong>
+                <p class="muted small">在下方直接点分区或标签一键屏蔽整类；顺手清理一次 B 站历史记录里的歌单/漫剧，首页会越刷越干净。</p>
+              </div>
+            </div>
+          </div>
+        </article>
+
         <article id="engine-hero" class="engine-hero">
           <div class="engine-hero-top">
             <div class="row" style="gap: 12px;">
               <span class="status-dot" aria-hidden="true"></span>
               <div>
-                <h2 id="kpi-status" style="font-size: 18px;">过滤引擎运行中</h2>
-                <p id="hero-profile-line" class="muted small">当前配置档：默认 · 规则保存在本机</p>
+                <h2 id="kpi-status" style="font-size: 18px;">过滤运行中</h2>
+                <p id="hero-profile-line" class="muted small">当前方案：默认 · 所有数据仅保存在本机</p>
               </div>
             </div>
-            <label class="toggle" title="切换全局过滤总开关">
+            <label class="toggle" title="暂停或恢复全部过滤">
               <input id="kpi-toggle" type="checkbox" checked aria-label="全局过滤总开关">
               <span class="toggle-track"></span>
             </label>
@@ -86,51 +124,105 @@
 
           <div class="kpi-strip">
             <div class="kpi-tile">
-              <span class="kpi-tile-head"><span data-icon="cpu"></span>活跃规则 / O(1) 索引</span>
+              <span class="kpi-tile-head"><span data-icon="cpu"></span>生效规则数</span>
               <strong id="kpi-rules" class="tabular">0 / 0</strong>
-              <span id="kpi-index-ratio" class="muted small">索引加速就绪</span>
+              <span id="kpi-index-ratio" class="muted small">自动加速运行</span>
             </div>
             <div class="kpi-tile">
-              <span class="kpi-tile-head"><span data-icon="shield"></span>本机打开页已拦截</span>
+              <span class="kpi-tile-head"><span data-icon="shield"></span>当前已帮你挡掉</span>
               <strong id="kpi-blocked" class="tabular">0</strong>
-              <span id="kpi-prefilter" class="muted small">DOM 0 · 网络层 0</span>
+              <span id="kpi-prefilter" class="muted small">页面隐藏 0 · 提前拦掉 0</span>
             </div>
             <div class="kpi-tile">
-              <span class="kpi-tile-head"><span data-icon="zap"></span>最近全页扫描耗时</span>
+              <span class="kpi-tile-head"><span data-icon="zap"></span>过滤速度</span>
               <strong id="kpi-latency" class="tabular">—</strong>
-              <span class="muted small">rAF 帧内零闪屏调度</span>
+              <span class="muted small">毫秒级无感运行</span>
             </div>
             <div class="kpi-tile">
-              <span class="kpi-tile-head"><span data-icon="globe"></span>网络层元数据捕获</span>
+              <span class="kpi-tile-head"><span data-icon="globe"></span>已识别视频卡片</span>
               <strong id="kpi-harvested-num" class="tabular">0</strong>
-              <span class="muted small">分区/简介/统计零请求补全</span>
+              <span class="muted small">自动读取分区与互动数据</span>
             </div>
           </div>
+        </article>
+
+        <article class="panel" id="watchtime-shield-panel">
+          <div class="panel-head">
+            <div class="panel-head-title">
+              <span data-icon="zap"></span>
+              <h2>自动拦长歌单与超长漫剧（免配置）</h2>
+            </div>
+            <div class="row">
+              <div class="seg-tabs" id="shield-preset-tabs" role="tablist" aria-label="拦截强度">
+                <button type="button" class="seg-tab" data-shield-preset="relaxed">宽松</button>
+                <button type="button" class="seg-tab active" data-shield-preset="balanced">平衡（推荐）</button>
+                <button type="button" class="seg-tab" data-shield-preset="strict">激进</button>
+              </div>
+              <label class="toggle" title="开启或关闭自动拦截长歌单与超长漫剧">
+                <input id="ov-shield-enabled" type="checkbox" checked>
+                <span class="toggle-track"></span>
+              </label>
+            </div>
+          </div>
+          <p id="ov-shield-summary" class="muted small" style="margin-bottom: 10px;"></p>
+          <div class="row" style="gap: 16px; flex-wrap: wrap;">
+            <label class="check-pill"><input id="ov-shield-followed" type="checkbox" checked><span>保护已关注的 UP 主</span></label>
+            <label class="check-pill"><input id="ov-shield-courses" type="checkbox" checked><span>保护公开课 / 教程 / 纪录片 / 实况</span></label>
+            <span class="muted small">· 主动搜索时自动跳过，不会误拦想找的视频</span>
+          </div>
+        </article>
+
+        <article class="panel" id="learner-panel">
+          <div class="panel-head">
+            <div class="panel-head-title">
+              <span data-icon="cpu"></span>
+              <h2>越用越懂你（自动学习不想看的内容）</h2>
+            </div>
+            <div class="row">
+              <span id="ov-learner-stats" class="pill neutral tabular">待训练 0/3</span>
+              <button id="ov-learner-reset" type="button" class="small-btn ghost">清空记忆</button>
+              <label class="toggle" title="开启或关闭自动学习">
+                <input id="ov-learner-enabled" type="checkbox" checked>
+                <span class="toggle-track"></span>
+              </label>
+            </div>
+          </div>
+          <p id="ov-learner-summary" class="muted small" style="margin-bottom: 10px;">
+            在 B 站卡片上点 <b>×厌</b> 或屏蔽时，会自动记住这类视频的特征；累计点满 <b>3 条</b> 后开始自动拦截同类新视频，误拦时点一次放行即可立刻纠正。
+          </p>
+          <div class="row between" style="margin-bottom: 8px; gap: 14px;">
+            <div class="row" style="flex: 1; max-width: 390px;">
+              <span class="muted small" style="white-space: nowrap;">自动拦截严格度（越高越保守）</span>
+              <input id="ov-learner-threshold" type="range" min="60" max="95" value="78" style="flex: 1;">
+              <span id="ov-learner-threshold-label" class="pill tabular">78%</span>
+            </div>
+          </div>
+          <div id="ov-learner-features" class="zone-chip-grid"></div>
         </article>
 
         <article class="panel">
           <div class="panel-head">
             <div class="panel-head-title">
               <span data-icon="sparkles"></span>
-              <h2>快捷添加规则</h2>
+              <h2>一句话快速屏蔽</h2>
             </div>
-            <span class="muted small">支持关键词、<code>/正则/i</code>、UP 主 UID/模式、分区标签或内容链接</span>
+            <span class="muted small">输入不想看到的词、UP 主链接、分区或标签，点一下立即生效</span>
           </div>
           <form id="quick-add-form" class="quick-form" novalidate>
             <select id="qa-kind" aria-label="快捷类型">
-              <option value="keywords">标题关键词（繁简/词边界）</option>
-              <option value="regex">标题正则表达式</option>
-              <option value="author-uid">UP 主 UID / 空间链接</option>
-              <option value="author-pattern">UP 主名称模式（如切片）</option>
-              <option value="tag">分区 / 公开标签</option>
-              <option value="video">内容编号 / 链接</option>
+              <option value="keywords">标题包含这些词</option>
+              <option value="author-uid">指定 UP 主（粘贴空间链接或 UID）</option>
+              <option value="author-pattern">UP 主名字包含（如：切片、搬运）</option>
+              <option value="tag">B 站分区 / 标签</option>
+              <option value="video">单条视频链接 / BV 号</option>
+              <option value="regex">高级：正则表达式</option>
             </select>
             <input id="qa-input" type="text" placeholder="例如：AI, 鬼畜, 搬运（逗号分隔多项）" required>
             <select id="qa-action" aria-label="动作">
               <option value="block">永久屏蔽</option>
-              <option value="cooldown-7">冷却 7 天</option>
-              <option value="quota-2">配额 2 条/页</option>
-              <option value="allow">优先放行</option>
+              <option value="cooldown-7">先挡 7 天</option>
+              <option value="quota-2">每页最多看 2 条</option>
+              <option value="allow">始终放行（白名单）</option>
             </select>
             <button type="submit" class="primary"><span data-icon="plus"></span>添加</button>
           </form>
@@ -140,12 +232,12 @@
           <div class="panel-head">
             <div class="panel-head-title">
               <span data-icon="tag"></span>
-              <h2>B 站分区 / 热门标签 / 场景包一键屏蔽</h2>
+              <h2>点一下屏蔽整个分区 / 热门标签 / 常见套路</h2>
             </div>
             <div class="seg-tabs" id="zone-picker-tabs" role="tablist">
               <button type="button" class="seg-tab active" data-zp-tab="zones">B 站分区</button>
               <button type="button" class="seg-tab" data-zp-tab="tags">热门标签</button>
-              <button type="button" class="seg-tab" data-zp-tab="packs">场景预设包</button>
+              <button type="button" class="seg-tab" data-zp-tab="packs">常见套路一键包</button>
             </div>
           </div>
           <p id="zone-picker-hint" class="muted small" style="margin-bottom: 12px;">
@@ -159,25 +251,25 @@
             <div class="panel-head">
               <div class="panel-head-title">
                 <span data-icon="layers"></span>
-                <h2>生效页面与展示偏好</h2>
+                <h2>生效页面与显示方式</h2>
               </div>
               <span id="ov-scope-count" class="pill neutral tabular">1 / 4</span>
             </div>
             <div id="overview-scopes" class="tile-grid"></div>
             <div class="field-inline">
               <div>
-                <strong style="font-size: 13.5px;">屏蔽后展示方式</strong>
-                <p class="muted small">隐藏或显示可一键临时放行的原因占位</p>
+                <strong style="font-size: 13.5px;">拦掉后怎么显示</strong>
+                <p class="muted small">推荐直接隐藏，想检查原因时再切占位</p>
               </div>
               <select id="ov-display-mode">
-                <option value="collapse">直接折叠隐藏</option>
-                <option value="placeholder">显示原因占位</option>
+                <option value="collapse">直接隐藏（推荐）</option>
+                <option value="placeholder">显示拦截原因占位</option>
               </select>
             </div>
             <div class="field-inline">
               <div>
-                <strong style="font-size: 13.5px;">同 UP 主单页上限</strong>
-                <p class="muted small">防止单一 UP 刷屏（0 为不限制）</p>
+                <strong style="font-size: 13.5px;">防止同一 UP 主刷屏</strong>
+                <p class="muted small">同页最多显示几条（0 表示不限制）</p>
               </div>
               <input id="ov-author-quota" type="number" min="0" max="100" value="0">
             </div>
@@ -187,7 +279,7 @@
             <div class="panel-head">
               <div class="panel-head-title">
                 <span data-icon="sliders"></span>
-                <h2>智能去重与性能引擎</h2>
+                <h2>去重与加速选项（保持默认即可）</h2>
               </div>
             </div>
 
@@ -195,8 +287,8 @@
               <div class="setting-meta">
                 <span class="setting-icon" data-icon="dedupe"></span>
                 <div>
-                  <strong>同页智能去重</strong>
-                  <p>倒排 n-gram 索引 + 噪词降权 + 增强分集保护</p>
+                  <strong>自动合并同一页重复视频</strong>
+                  <p>自动跳过同一页刷到的搬运重复视频，不误伤分集和每日回放</p>
                 </div>
               </div>
               <label class="toggle">
@@ -207,7 +299,7 @@
 
             <div id="ov-dedupe-slider-row" style="padding: 8px 0 12px 42px; border-bottom: 1px solid var(--border);">
               <div class="row between" style="margin-bottom: 6px;">
-                <span class="muted small">去重相似度阈值</span>
+                <span class="muted small">去重严格度</span>
                 <span id="ov-dedupe-label" class="pill tabular">88%</span>
               </div>
               <input id="ov-dedupe-threshold" type="range" min="72" max="98" value="88">
@@ -217,8 +309,8 @@
               <div class="setting-meta">
                 <span class="setting-icon" data-icon="globe"></span>
                 <div>
-                  <strong>网络层元数据捕获</strong>
-                  <p>被动解析推荐 JSON，零请求获取分区、简介与播放/点赞</p>
+                  <strong>自动读取分区与播放数据</strong>
+                  <p>直接从页面已有数据读取分区、点赞和播放量，不发多余请求</p>
                 </div>
               </div>
               <label class="toggle">
@@ -231,8 +323,8 @@
               <div class="setting-meta">
                 <span class="setting-icon" data-icon="zap"></span>
                 <div>
-                  <strong>渲染前网络层预拦截</strong>
-                  <p>在页面渲染前剥离硬屏蔽项，实现 0ms 零闪屏（实验性）</p>
+                  <strong>加载前提前拦掉垃圾（无闪烁）</strong>
+                  <p>在「换一换」和下滑加载渲染前直接过滤，屏幕不闪动</p>
                 </div>
               </div>
               <label class="toggle">
@@ -245,8 +337,8 @@
               <div class="setting-meta">
                 <span class="setting-icon" data-icon="tag"></span>
                 <div>
-                  <strong>公开标签 API 辅助</strong>
-                  <p>跨页 session LRU 缓存，仅按需查询标签规则候选</p>
+                  <strong>按需补查视频标签</strong>
+                  <p>启用了分区或标签屏蔽规则时自动补全，带缓存与防限速保护</p>
                 </div>
               </div>
               <label class="toggle">
@@ -319,12 +411,33 @@
         <div id="rules-list" class="stack"></div>
       </section>
 
-      <!-- TAB 3: ACTIVITY -->
+      <!-- TAB 3: ACTIVITY & DIAGNOSTICS -->
       <section id="tab-activity" class="tab-panel" hidden>
         <div class="row between" style="margin-bottom: 14px;">
-          <p class="muted small">展示当前所有已打开 B 站标签页的实时 DOM 拦截、网络层预拦截与性能耗时。</p>
-          <button id="btn-refresh-activity" type="button"><span data-icon="refresh"></span>刷新记录</button>
+          <p class="muted small">实时反推 B 站推荐流特征分布（时长、播放、弹幕密度、高频分区/标签），并按命中规则归类展示拦截记录。</p>
+          <button id="btn-refresh-activity" type="button"><span data-icon="refresh"></span>刷新诊断</button>
         </div>
+
+        <article class="panel" style="margin-bottom: 14px;">
+          <div class="panel-head">
+            <div class="panel-head-title">
+              <span data-icon="shield"></span>
+              <h2>怎样让 B 站首页从根源越刷越干净？</h2>
+            </div>
+            <span id="diag-feedback-sent" class="pill tabular">已同步 B 站不感兴趣 0 次</span>
+          </div>
+          <p class="muted small" style="margin-bottom: 10px;">
+            想要 B 站少推歌单、AI 漫剧这类不想看的内容，三步配合最有效：
+            ① 看到漏网卡片直接点卡片左上角 <b>×厌</b>（登录态会同步通知 B 站「不感兴趣」）；
+            ② 点下方按钮清理一次观看历史里曾点开过的歌单/漫剧；
+            ③ 保持「自动拦长歌单与超长漫剧」和「越用越懂你」开启，防止误触重新污染推荐。
+          </p>
+          <div class="row" style="flex-wrap: wrap;">
+            <a class="btn-link small-btn" href="https://www.bilibili.com/account/history" target="_blank" rel="noopener noreferrer">打开 B 站观看历史清理污染源 ↗</a>
+            <a class="btn-link small-btn" href="https://space.bilibili.com/" target="_blank" rel="noopener noreferrer">检查个人点赞 / 收藏 ↗</a>
+          </div>
+        </article>
+
         <div id="activity-list" class="stack"></div>
       </section>
 

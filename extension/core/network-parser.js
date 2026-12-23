@@ -1,6 +1,6 @@
 import { canonicalContentId, parseContentLink, isAdLink } from "./video.js";
 import { parseDuration, parseCompactNumber } from "./text.js";
-import { zoneNameFromTid } from "./bilibili-zones.js";
+import { resolveZoneName } from "./bilibili-zones.js";
 
 const FEED_API_PATTERNS = [
   { scope: "home", kind: "home-rcmd", re: /\/x\/web-interface\/(?:wbi\/)?index\/top\/(?:feed\/)?rcmd(?:\?|$)/u },
@@ -85,9 +85,11 @@ function normalizeRawArchive(raw, scope) {
     danmaku,
     likes,
     pubdate: Number.isFinite(Number(raw.pubdate)) ? Number(raw.pubdate) : null,
-    tname: String(raw.tname || raw.typename || zoneNameFromTid(raw.tid) || "").trim().slice(0, 60),
+    tid: Number.isFinite(Number(raw.tid)) && Number(raw.tid) > 0 ? Number(raw.tid) : null,
+    tname: resolveZoneName(raw.tname || raw.typename, raw.tid),
     desc: stripHtmlTags(raw.desc || raw.description || "").slice(0, 512),
     rcmdReason: rcmdReason.slice(0, 120),
+    isFollowed: Boolean(raw.is_followed || rcmdReason.includes("已关注")),
     isAd,
     isVertical,
     isPromotion,
@@ -146,6 +148,8 @@ export function buildBridgeConfig(state) {
   const blockUids = [];
   const now = Date.now();
   let hasComplexAllow = false;
+  let fastMusic = false;
+  let fastRecap = false;
 
   for (const rule of state.rules) {
     if (!rule.enabled || (rule.expiresAt !== undefined && rule.expiresAt <= now)) continue;
@@ -164,6 +168,10 @@ export function buildBridgeConfig(state) {
       continue;
     }
     if (rule.exclude || rule.filters || rule.matchMode === "all" || rule.matchMode === "score") continue;
+    if (rule.action === "block" && rule.match?.heuristics?.length) {
+      if (rule.match.heuristics.includes("music-compilation")) fastMusic = true;
+      if (rule.match.heuristics.includes("long-recap-spam")) fastRecap = true;
+    }
     if (keys.length !== 1) continue;
     const only = keys[0];
     if (rule.action === "block") {
@@ -182,10 +190,20 @@ export function buildBridgeConfig(state) {
       && s.enabled
       && s.displayMode === "collapse"
       && s.metadata?.networkIntercept !== false
-      && s.metadata?.preFilterNetwork === true
+      && s.metadata?.preFilterNetwork !== false
     ),
     scopes: { ...s.scopes },
     promotionCategories: [...(s.promotionCategories || [])],
+    watchTimeShield: s.watchTimeShield ? { ...s.watchTimeShield } : { enabled: false },
+    learner: s.learner?.enabled && (s.learner.blockCount || 0) >= (s.learner.minBlockSamples || 3)
+      ? {
+          enabled: true,
+          threshold: s.learner.threshold ?? 0.78,
+          bias: s.learner.bias ?? -0.35,
+          weights: { ...(s.learner.weights || {}) }
+        }
+      : { enabled: false },
+    fastHeuristics: { music: fastMusic, recap: fastRecap },
     allowIds: [...new Set(allowIds)],
     allowUids: [...new Set(allowUids)],
     blockIds: [...new Set(blockIds)],

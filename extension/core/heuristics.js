@@ -1,21 +1,26 @@
 import { cleanText, normalizeTitle, normalizePhrase } from "./text.js";
 import { isInParentZone } from "./bilibili-zones.js";
 
-// Strict title-level exclusions for genuine lessons, analysis, game walkthroughs, reviews, and live concerts.
-const MUSIC_TITLE_EXCLUDED_RE = /(乐理|和弦|解析|分析|解读|教学|教程|学唱|电影解说|影视解说|书评|读书|解说|讲解|通关|实况|攻略|试吃|测评|开箱|纪录片|脱口秀|相声|评书|有声书|演奏教程|编曲教程|混音教程|演唱会|音乐会|交响乐|专场演出|vlog)/iu;
+// Strict title-level exclusions for genuine lessons, analysis, game walkthroughs, reviews, talks, study rooms, and live concerts.
+const MUSIC_TITLE_EXCLUDED_RE = /(无音乐|自习室|学习陪伴|study\s*with\s*me|白噪音|访谈|播客|对谈|圆桌|乐理|和弦|解析|分析|解读|教学|教程|学唱|电影解说|影视解说|书评|读书|解说|讲解|通关|实况|攻略|试吃|测评|开箱|纪录片|脱口秀|相声|评书|有声书|演奏教程|编曲教程|混音教程|演唱会|音乐会|交响乐|专场演出|vlog)/iu;
 
 // Strict tag-level exclusions ONLY (never bare "电影/影视/电视剧/游戏/小说", which music playlists commonly tag as "影视金曲/电影原声/游戏BGM"!)
 const MUSIC_TAG_EXCLUDED_RE = /^(?:乐理|音乐教学|乐器教学|吉他教学|钢琴教学|声乐教学|编曲教程|混音教程|影视解说|电影解说|游戏实况|游戏攻略|有声书|读书分享|书评|美食测评)$/iu;
 
-// Exclusion for track-list titles (`《歌1》《歌2》《歌3》...`) — only exclude actual book/movie lists.
-const TRACKLIST_EXCLUDED_RE = /(书评|书单|读书|小说推荐|电影盘点|影视盘点|剧单|好剧推荐|必看电影)/u;
+// Exclusion for track-list titles (`《歌1》《歌2》《歌3》...`) — exclude book/film/anime/game/comedy/talk lists & analysis.
+const TRACKLIST_EXCLUDED_RE = /(书评|书单|读书|小说推荐|电影盘点|影视盘点|剧单|好剧推荐|必看电影|影评|剧评|拉片|影史|解说|游戏|番剧|新番|动画|动漫|设计|对比|盘点|排行|评测|测评|相声|评书|脱口秀|小品|访谈|播客)/iu;
 
 // Direct unambiguous music-compilation phrases in title
-const MUSIC_EXPLICIT_PHRASE_RE = /(歌单|音乐合集|歌曲合集|老歌合集|热歌合集|金曲合集|情歌合集|纯音乐合集|古风音乐合集|emo合集|emo音乐|音乐串烧|歌曲串烧|热门音乐|宝藏.{0,6}音乐|音乐连播|循环歌单|九宫格音乐|车载音乐|无损音乐|无损歌单|听歌合集|bgm合集|助眠音乐|学习音乐|纯音乐.{0,4}合集|音乐.{0,4}合集|精选歌单|古风歌单|伤感歌单|深夜歌单)/iu;
+const MUSIC_EXPLICIT_PHRASE_RE = /(歌单|playlist|音乐合集|歌曲合集|老歌合集|热歌合集|金曲合集|情歌合集|纯音乐合集|古风音乐合集|emo合集|emo音乐|音乐串烧|歌曲串烧|热门音乐|宝藏.{0,6}音乐|音乐连播|循环歌单|九宫格音乐|车载音乐|无损音乐|无损歌单|听歌合集|bgm合集|助眠音乐|学习音乐|纯音乐.{0,4}合集|音乐.{0,4}合集|精选歌单|古风歌单|伤感歌单|深夜歌单|金曲全集|纯享合集|经典全收录|歌曲全收录)/iu;
 
 // Classic 2-part compilation words
 const MUSIC_COMPILATION_WORD_1 = /(老歌|金曲|歌曲|音乐|热歌|情歌|粤语|经典|怀旧|伤感|dj|车载|华语|欧美|日系|古风|纯音乐|轻音乐|bgm|emo|hi-?res|hires|无损|flac|民谣|翻唱|电音|说唱|r&b|lofi|lo-fi|失眠|助眠)/iu;
-const MUSIC_COMPILATION_WORD_2 = /(合集|串烧|连播|精选|歌单|连听|循环|首|小时|分钟|一口气听|重制版|分享|推荐)/u;
+const MUSIC_COMPILATION_WORD_2 = /(合集|串烧|连播|精选|歌单|连听|连放|循环|全收录|全曲|精选集|百首|十首|二十首|三十首|五十首|首|小时|分钟|一口气听|重制版|分享|推荐)/u;
+
+// Numbered tracklist without 《》: e.g. "01.清明雨上 02.素颜 03.断桥残雪"
+const NUMBERED_TRACK_RE = /(?:^|[\s|/])0?[1-9][.、]\s*[\p{L}\p{N}]{2,14}/gu;
+// Pure standalone poetic quote title (no bracket, e.g. "“后来我们连再见都没好好说”")
+const STANDALONE_QUOTE_RE = /^\s*[“"「『][^”"」』]{6,50}[”"」』]\s*$/u;
 
 // Strong bracketed music/audio/mood tags common on Bilibili music-playlist feeds:
 // e.g. 【emo】 【Hi-Res】 【无损】 【宝藏古风音乐】 【古风歌单】 【纯音乐】 【深夜emo】 【伤感】
@@ -39,16 +44,17 @@ const COMPILATION_TAG_RE = /^(?:精选|推荐|每日|日推|宝藏|超长|超超
 const AD_REASON_RE = /(创作推广|商业推广|品牌推广|广告|赞助|推广)/u;
 
 // Clickbait / low-effort marketing heuristic
-const CLICKBAIT_EXCLUDED_RE = /(科普|教程|教学|源码|开源|论文|评测|拆解|原理|官方文档|纪录片|公开课|讲座|发布会|财报)/iu;
-const CLICKBAIT_STRONG_RE = /(震惊|万万没想到|全网疯传|紧急通知|刚刚曝光|真相大白|背后原因令人|千万别买|千万不要|后悔知道太晚|看完沉默了|全网炸锅|彻底凉了|再不看就晚了|国家终于出手|内幕曝光|细思极恐)/u;
+const CLICKBAIT_EXCLUDED_RE = /(科普|教程|教学|源码|开源|论文|评测|拆解|原理|官方文档|纪录片|公开课|讲座|发布会|财报|指导价|医学|科技|官宣|实验|研究)/iu;
+const CLICKBAIT_STRONG_RE = /(震惊[!！，,。]|震惊(?:全网|所有人|国人|网友|了)|太震惊|【震惊】|万万没想到|全网疯传|紧急通知|刚刚曝光|真相大白|背后原因令人|千万别买|千万不要|后悔知道太晚|看完沉默了|全网炸锅|彻底凉了|再不看就晚了|国家终于出手|内幕曝光|细思极恐)/u;
 const CLICKBAIT_PATTERN_RE = /(?:一口气看完.{0,12}盘点|盘点.{0,12}(?:最惨|最离谱|最恶心|十大|八大)|为什么.{0,12}(?:没人|不敢|彻底)|这才是.{0,10}真相)/u;
 const CLICKBAIT_AUTHOR_RE = /(盘点|说事|观察室|微资讯|热点|揭秘|有料|娱评|八卦|猛料)/u;
 
 // Long multi-season AI comic / novel / donghua recap spam (supports full-width digits/dashes via normalizePhrase)
-const RECAP_EXCLUDED_RE = /(公开课|课程|教程|教学|讲座|发布会|比赛|赛事|回放|纪录片|访谈|播客|有声书原著|实况|通关|全流程)/iu;
-const SEASON_RANGE_RE = /(?:[【\[（(]\s*(?:第?\s*\d+\s*[-~～–—至到]\s*\d+\s*[季部集话期]|全\s*\d+\s*[季集话]|第[一二三四五六七八九十]+季全|合集全|超长纯享)\s*[】\]）)]|(?:^|\s)第?\s*\d+\s*[-~～–—至到]\s*\d+\s*[季部]\s*[【\[（(])/u;
+const RECAP_EXCLUDED_RE = /(公开课|课程|教程|教学|讲座|发布会|比赛|赛事|回放|纪录片|访谈|播客|有声书原著|实况|通关|全流程|深度解析|解析|分析|人物弧光|影评|剧评|拉片|科普|精讲|科学探索)/iu;
+const SEASON_RANGE_RE = /(?:[【\[（(]\s*(?:第?\s*\d+\s*[-~～–—至到]\s*\d+\s*[季部集话期](?:\s*(?:完结版?|完整版?|超长版?|全集|合集|纯享))?|全\s*\d+\s*[季集话]|第[一二三四五六七八九十]+季全|合集全|超长纯享)\s*[】\]）)]|(?:^|\s)第?\s*\d+\s*[-~～–—至到]\s*\d+\s*[季部]\s*[【\[（(])/u;
+const FULL_SERIES_BRACKET_RE = /[【\[（(]\s*(?:全集|完整合集|超长合集|一口气看完|完整版合集|全\d+集)\s*[】\]）)]/u;
 const SHUANGWEN_CUE_RE = /(觉醒|诡异|怪谈|系统|重生|穿越|无敌|天赋|机甲|修仙|宗门|末世|爽文|漫剧|沙雕动画|有声漫画|动态漫|纸扎|虫祖|装备栏|一口气看完)/u;
-const RECAP_TAG_RE = /^(?:小说推文|沙雕动画|动态漫|ai动画|ai漫剧|漫剧|爽文|动漫解说|漫画解说|一口气看完)$/iu;
+const RECAP_TAG_RE = /^(?:小说推文|沙雕动画|动态漫|ai动画|ai漫剧|ai剧情大片|漫剧|高分漫剧|超长漫剧|好看漫剧|一口气看完漫剧|爽文|爽剧|动漫解说|漫画解说|一口气看完)$/iu;
 
 /**
  * Extracts closed `《...》` track titles plus any trailing truncated `《...` left by
@@ -102,6 +108,12 @@ export function musicCompilationEvidence(item) {
     return `${trackCount} 首书名号曲目连排${long8m ? " + 长时长" : ""}，疑似长歌单`;
   }
 
+  // 1b. Numbered song list without 《》 (e.g. "01.清明雨上 02.素颜 03.断桥残雪")
+  const numberedTracks = rawTitle.match(NUMBERED_TRACK_RE) || [];
+  if (numberedTracks.length >= 3 && !TRACKLIST_EXCLUDED_RE.test(title) && !MUSIC_TITLE_EXCLUDED_RE.test(title) && (long8m || unknownDuration || hasMusicAuthor)) {
+    return `${numberedTracks.length} 首编号曲目连排${long8m ? " + 长时长" : ""}，疑似长歌单`;
+  }
+
   // Strict title/tag exclusion guard (only genuine lessons, walkthroughs, commentary — NOT bare "影视/电影/游戏" tags!)
   if (MUSIC_TITLE_EXCLUDED_RE.test(title) || tags.some(tag => MUSIC_TAG_EXCLUDED_RE.test(normalizeTitle(tag)))) {
     return null;
@@ -113,8 +125,8 @@ export function musicCompilationEvidence(item) {
     return `公开标签：${compilationTags.join("、")}${long8m ? " + 长时长" : ""}，疑似歌曲合集`;
   }
 
-  // 3. Explicit unambiguous compilation phrase (歌单 / 音乐合集 / 热门音乐 / 宝藏古风音乐 / emo音乐)
-  const explicitPhraseMatch = rawTitle.match(MUSIC_EXPLICIT_PHRASE_RE);
+  // 3. Explicit unambiguous compilation phrase (歌单 / playlist / 音乐合集 / 热门音乐 / 宝藏古风音乐 / emo音乐)
+  const explicitPhraseMatch = title.match(MUSIC_EXPLICIT_PHRASE_RE) || rawTitle.match(MUSIC_EXPLICIT_PHRASE_RE);
   if (explicitPhraseMatch && (long8m || unknownDuration || hasMusicAuthor || hasQuotedSentence || hasDurationWord)) {
     return `歌单/合集特征「${explicitPhraseMatch[0]}」${hasMusicAuthor ? ` + 音乐号 UP「${item.authorName}」` : ""}`;
   }
@@ -144,9 +156,21 @@ export function musicCompilationEvidence(item) {
     return `音乐合集 UP 主「${item.authorName}」${long10m ? " + 10 分钟以上" : " + 歌单结构"}`;
   }
 
-  // 8. Music partition (`tname` in 音乐) + >=15 min + playlist template
-  if (isMusicZone && long15m && (hasQuotedSentence || hasDurationWord || trackCount >= 2)) {
+  // 8. Music partition (`tname` in 音乐, excluding live concerts `音乐现场` & lessons `音乐教学`) + >=15 min + playlist template
+  if (isMusicZone && tname !== "音乐现场" && tname !== "音乐教学" && long15m && (hasQuotedSentence || hasDurationWord || trackCount >= 2)) {
     return `音乐分区（${tname}）+ 15 分钟以上歌单模板`;
+  }
+
+  // 9. Standalone poetic quote title (no bracket, e.g. "“后来我们连再见都没好好说”") + >=12 min + low views or near-zero danmaku
+  if (
+    STANDALONE_QUOTE_RE.test(rawTitle)
+    && duration !== null && duration >= 720
+    && (
+      (Number.isFinite(item.views) && item.views < 30000)
+      || (Number.isFinite(item.danmaku) && item.danmaku < 10)
+    )
+  ) {
+    return "纯金句文案 + 12 分钟以上低互动，疑似情绪/背景音歌单";
   }
 
   return null;
@@ -216,6 +240,9 @@ export function longRecapSpamEvidence(item) {
 
   if (seasonHit && (duration === null || duration >= 2400)) {
     return `多季超长合集模板「${seasonHit[0].trim()}」${duration >= 3600 ? `（${Math.round(duration / 3600 * 10) / 10} 小时）` : ""}`;
+  }
+  if (shuangwenHit && FULL_SERIES_BRACKET_RE.test(rawTitle) && (duration === null || duration >= 2400)) {
+    return `全集合集前缀 + 爽文/漫剧特征「${shuangwenHit[0]}」`;
   }
   if (recapTagHit && (duration === null || duration >= 1800)) {
     return `漫剧/推文标签「${recapTagHit}」+ 超长合集`;

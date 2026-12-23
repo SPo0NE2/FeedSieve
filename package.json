@@ -1,11 +1,11 @@
 {
   "name": "feedsieve",
-  "version": "2.2.0",
+  "version": "2.6.0",
   "private": true,
   "description": "High-precision, high-efficiency Bilibili feed filtering browser extension (Manifest V3, zero-build ES Modules).",
   "type": "module",
   "scripts": {
-    "test": "node tests/text-similarity.test.mjs && node tests/engine.test.mjs && node tests/migration-state.test.mjs && node tests/network-metadata.test.mjs",
+    "test": "node tests/text-similarity.test.mjs && node tests/engine.test.mjs && node tests/migration-state.test.mjs && node tests/network-metadata.test.mjs && node tests/algorithm-feedback.test.mjs && node tests/stress-fuzz.test.mjs",
     "bench": "node tests/benchmark.test.mjs",
     "check": "node scripts/check.mjs",
     "pack": "node scripts/pack.mjs",

@@ -3,8 +3,10 @@ import {
 } from "../core/model.js";
 import {
   BILIBILI_ZONES, POPULAR_TAG_GROUPS, SCENARIO_PACKS,
-  canonicalZoneToken, isKnownBilibiliZone
+  canonicalZoneToken
 } from "../core/bilibili-zones.js";
+import { SHIELD_PRESETS, analyzeFeedDiagnostics } from "../core/watch-time-shield.js";
+import { summarizeLearnedFeatures } from "../core/learner.js";
 import { compileRuleset } from "../core/compiler.js";
 import { consolidateRules } from "../core/rule-operations.js";
 import { terms, validateRegexList } from "../core/text.js";
@@ -87,10 +89,10 @@ const revisions = setupRevisions(() => state, setState);
 const pageTrial = setupPageTrial(() => state, setState);
 
 const TAB_META = {
-  overview: ["概览与引擎", "预编译索引引擎 + 网络层元数据捕获 + 繁简词边界高精度筛选"],
-  rules: ["规则库", "按类别归类管理，支持一键合并零散同类规则、批量调整与整页试跑"],
-  activity: ["实时拦截", "按命中规则归类展示各标签页的拦截明细与占比，支持一键放行或停用规则"],
-  settings: ["配置档与数据", "多场景配置档隔离、v2/v1 JSON 无损备份迁移与快捷热键"]
+  overview: ["快速上手与概览", "装好即用 · 帮你挡掉 B 站长歌单、AI 漫剧、广告与不想看的内容"],
+  rules: ["规则库", "集中管理所有屏蔽与放行规则，支持搜索、分组开关与一键合并整理"],
+  activity: ["拦截与诊断", "查看当前 B 站页面拦了哪些内容、哪些分区最爱刷屏，支持一键屏蔽或放行纠正"],
+  settings: ["配置档与数据", "多场景方案切换、导入导出备份与页面快捷键一览"]
 };
 const TAB_ORDER = ["overview", "rules", "activity", "settings"];
 
@@ -192,6 +194,61 @@ $("quick-add-form").addEventListener("submit", async event => {
   }
 });
 
+// Collapsible 30-second Quick-Start Guide + 1-Click Foolproof Clean Mode
+const GUIDE_HIDDEN_KEY = "feedsieve:guideHidden:v26";
+function syncGuideVisibility() {
+  const hidden = localStorage.getItem(GUIDE_HIDDEN_KEY) === "1";
+  if ($("quick-guide-panel")) $("quick-guide-panel").hidden = hidden;
+  if ($("btn-show-guide")) $("btn-show-guide").hidden = !hidden;
+}
+syncGuideVisibility();
+$("btn-hide-guide")?.addEventListener("click", () => {
+  localStorage.setItem(GUIDE_HIDDEN_KEY, "1");
+  syncGuideVisibility();
+});
+$("btn-show-guide")?.addEventListener("click", () => {
+  localStorage.removeItem(GUIDE_HIDDEN_KEY);
+  syncGuideVisibility();
+  if (currentTab !== "overview") switchTab("overview");
+});
+bindAction($("btn-oneclick-clean"), async () => {
+  const p = SHIELD_PRESETS.balanced;
+  let next = await request("PATCH_SETTINGS", {
+    patch: {
+      enabled: true,
+      displayMode: "collapse",
+      scopes: { home: true },
+      dedupe: { enabled: true },
+      metadata: { networkIntercept: true, preFilterNetwork: true },
+      watchTimeShield: {
+        enabled: true,
+        preset: "balanced",
+        protectFollowed: true,
+        protectCourses: true,
+        minDurationSec: p.minDurationSec,
+        maxLowViews: p.maxLowViews,
+        maxDanmakuRatio: p.maxDanmakuRatio,
+        maxLowDanmakuCount: p.maxLowDanmakuCount,
+        ultraLongSec: p.ultraLongSec,
+        ultraLongMaxViews: p.ultraLongMaxViews
+      },
+      learner: { enabled: true }
+    }
+  });
+  for (const packId of ["pack-long-recap", "pack-clickbait"]) {
+    const pack = SCENARIO_PACKS.find(x => x.id === packId);
+    if (!pack) continue;
+    const exists = next.rules.find(r => r.id === packId);
+    if (exists && !exists.enabled) {
+      next = (await request("BULK_RULES", { ids: [packId], operation: "enable" })).state;
+    } else if (!exists) {
+      next = await request("SAVE_RULE", { rule: validateRule({ id: pack.id, ...pack.rule }) });
+    }
+  }
+  setState(next);
+  showNotice("已开启「省心清净模式」：自动拦长歌单、AI 漫剧、营销号与广告，且保护已关注 UP 和正常教程。");
+});
+
 // Overview global controls
 $("kpi-toggle").addEventListener("change", async e => {
   try { setState(await request("PATCH_SETTINGS", { patch: { enabled: e.target.checked } })); }
@@ -229,6 +286,62 @@ $("ov-tag-api").addEventListener("change", async e => {
   catch (err) { showErrorNotice(err); renderOverview(); }
 });
 
+// Watch-Time Exploit Shield controls (0ms statistical countermeasure)
+$("ov-shield-enabled").addEventListener("change", async e => {
+  try { setState(await request("PATCH_SETTINGS", { patch: { watchTimeShield: { enabled: e.target.checked } } })); }
+  catch (err) { showErrorNotice(err); renderOverview(); }
+});
+$("ov-shield-followed").addEventListener("change", async e => {
+  try { setState(await request("PATCH_SETTINGS", { patch: { watchTimeShield: { protectFollowed: e.target.checked } } })); }
+  catch (err) { showErrorNotice(err); renderOverview(); }
+});
+$("ov-shield-courses").addEventListener("change", async e => {
+  try { setState(await request("PATCH_SETTINGS", { patch: { watchTimeShield: { protectCourses: e.target.checked } } })); }
+  catch (err) { showErrorNotice(err); renderOverview(); }
+});
+
+// Phase 3: Local online multi-feature learner controls
+$("ov-learner-enabled").addEventListener("change", async e => {
+  try { setState(await request("PATCH_SETTINGS", { patch: { learner: { enabled: e.target.checked } } })); }
+  catch (err) { showErrorNotice(err); renderOverview(); }
+});
+$("ov-learner-threshold").addEventListener("input", e => {
+  $("ov-learner-threshold-label").textContent = `${e.target.value}%`;
+});
+$("ov-learner-threshold").addEventListener("change", async e => {
+  try { setState(await request("PATCH_SETTINGS", { patch: { learner: { threshold: Number(e.target.value) / 100 } } })); }
+  catch (err) { showErrorNotice(err); renderOverview(); }
+});
+bindAction($("ov-learner-reset"), async () => {
+  if (!confirm("确定清空本地自学习模型的已学特征权重？（保留所有手动规则与反馈计数）")) return;
+  setState(await request("RESET_LEARNER"));
+  showNotice("已重置本地自学习模型。");
+});
+document.querySelectorAll("#shield-preset-tabs [data-shield-preset]").forEach(btn => {
+  btn.addEventListener("click", async () => {
+    const key = btn.dataset.shieldPreset;
+    const p = SHIELD_PRESETS[key];
+    if (!p) return;
+    try {
+      setState(await request("PATCH_SETTINGS", {
+        patch: {
+          watchTimeShield: {
+            enabled: true,
+            preset: key,
+            minDurationSec: p.minDurationSec,
+            maxLowViews: p.maxLowViews,
+            maxDanmakuRatio: p.maxDanmakuRatio,
+            maxLowDanmakuCount: p.maxLowDanmakuCount,
+            ultraLongSec: p.ultraLongSec,
+            ultraLongMaxViews: p.ultraLongMaxViews
+          }
+        }
+      }));
+      showNotice(`时长套利反制已切换为「${p.label}」档位。`);
+    } catch (err) { showErrorNotice(err); }
+  });
+});
+
 function buildTile(iconName, label, active, onClick) {
   const btn = element("button", undefined, `tile-btn${active ? " active" : ""}`);
   btn.type = "button";
@@ -244,15 +357,15 @@ function renderOverview() {
   const activeProfile = state.profiles.find(p => p.id === state.activeProfileId);
 
   $("engine-hero").classList.toggle("paused", !s.enabled);
-  $("kpi-status").textContent = s.enabled ? "过滤引擎运行中" : "过滤已暂停";
-  $("hero-profile-line").textContent = `当前配置档：${activeProfile?.name || "默认"} · 规则保存在本机 · Schema v2`;
+  $("kpi-status").textContent = s.enabled ? "过滤运行中" : "过滤已暂停";
+  $("hero-profile-line").textContent = `当前方案：${activeProfile?.name || "默认"} · 所有规则与模型仅保存在本机`;
   $("kpi-toggle").checked = s.enabled;
 
   const ratio = compiled.activeRuleCount
     ? Math.round((compiled.indexedRuleCount / compiled.activeRuleCount) * 100)
     : 100;
   $("kpi-rules").textContent = `${compiled.activeRuleCount} / ${compiled.indexedRuleCount}`;
-  $("kpi-index-ratio").textContent = `${ratio}% 命中 O(1)/倒排索引`;
+  $("kpi-index-ratio").textContent = `${ratio}% 自动加速中`;
 
   const domBlocked = activityReports.reduce((sum, r) => sum + (r.blocked || 0), 0);
   const netBlocked = activityReports.reduce((sum, r) => sum + (r.preFiltered || 0), 0);
@@ -260,7 +373,7 @@ function renderOverview() {
   const latestWithStats = [...activityReports].sort((a, b) => (b.time || 0) - (a.time || 0)).find(r => r.stats);
 
   $("kpi-blocked").textContent = String(domBlocked + netBlocked);
-  $("kpi-prefilter").textContent = `DOM ${domBlocked} · 网络层 ${netBlocked}`;
+  $("kpi-prefilter").textContent = `页面隐藏 ${domBlocked} · 提前拦掉 ${netBlocked}`;
   $("kpi-latency").textContent = latestWithStats ? `${latestWithStats.stats.elapsedMs} ms` : "—";
   $("kpi-harvested-num").textContent = String(harvested);
   $("nav-activity-count").textContent = String(domBlocked + netBlocked);
@@ -292,6 +405,54 @@ function renderOverview() {
   $("ov-net-prefilter").checked = s.metadata.preFilterNetwork;
   $("ov-net-prefilter").disabled = !s.metadata.networkIntercept;
   $("ov-tag-api").checked = s.metadata.enabled;
+
+  const sh = s.watchTimeShield || {};
+  $("ov-shield-enabled").checked = sh.enabled !== false;
+  $("ov-shield-followed").checked = sh.protectFollowed !== false;
+  $("ov-shield-courses").checked = sh.protectCourses !== false;
+  document.querySelectorAll("#shield-preset-tabs [data-shield-preset]").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.shieldPreset === (sh.preset || "balanced"));
+  });
+  const durMin = Math.round((sh.minDurationSec || 1500) / 60);
+  const viewsW = Math.round(((sh.maxLowViews || 50000) / 10000) * 10) / 10;
+  const dmPct = Math.round((sh.maxDanmakuRatio || 0.0008) * 100000) / 1000;
+  const ultraH = Math.round(((sh.ultraLongSec || 7200) / 3600) * 10) / 10;
+  const ultraW = Math.round(((sh.ultraLongMaxViews || 100000) / 10000) * 10) / 10;
+  $("ov-shield-summary").textContent = sh.enabled !== false
+    ? `当前生效：拦截 ≥ ${durMin} 分钟且播放 < ${viewsW} 万，或弹幕率 < ${dmPct}%（弹幕 < ${sh.maxLowDanmakuCount || 30}），以及 ≥ ${ultraH} 小时且播放 < ${ultraW} 万的冷启长视频。`
+    : "当前已关闭：开启后可在网络层 0ms 直接拦截不靠标题也能识别的挂机歌单与超长漫剧。";
+
+  // Phase 3 learner UI state
+  const lr = s.learner || {};
+  $("ov-learner-enabled").checked = lr.enabled !== false;
+  const lrPct = Math.round((lr.threshold ?? 0.78) * 100);
+  $("ov-learner-threshold").value = String(lrPct);
+  $("ov-learner-threshold-label").textContent = `${lrPct}%`;
+  const blockCnt = lr.blockCount || 0;
+  const keepCnt = lr.keepCount || 0;
+  const minReq = lr.minBlockSamples || 3;
+  const ready = lr.enabled !== false && blockCnt >= minReq;
+  const statPill = $("ov-learner-stats");
+  statPill.className = ready ? "pill tabular" : "pill neutral tabular";
+  statPill.textContent = ready
+    ? `运行中 · 已学 ${blockCnt} 屏蔽 / ${keepCnt} 放行`
+    : `冷启学习 ${blockCnt}/${minReq} 条屏蔽样本`;
+
+  const featBox = $("ov-learner-features");
+  const { blockFeatures, keepFeatures } = summarizeLearnedFeatures(lr, 8);
+  if (blockFeatures.length || keepFeatures.length) {
+    featBox.replaceChildren(
+      ...blockFeatures.map(f => element("span", `拦截 +${f.weight.toFixed(2)} · ${f.label}`, "pill block tabular")),
+      ...keepFeatures.map(f => element("span", `保留 ${f.weight.toFixed(2)} · ${f.label}`, "pill allow tabular"))
+    );
+  } else {
+    featBox.replaceChildren(element("span", "暂未积累特征权重：在 B 站卡片点「滤 → 不想看此类」或任意屏蔽操作即可自动训练。", "muted small"));
+  }
+
+  if ($("diag-feedback-sent")) {
+    $("diag-feedback-sent").textContent = `已同步 B 站不感兴趣 ${lr.feedbackSent || 0} 次`;
+  }
+
   renderZonePicker();
 }
 
@@ -858,6 +1019,144 @@ function renderActivity() {
     head.append(titleWrap, badges);
     panel.append(head);
 
+    // RecSys Reverse-Engineering Diagnostics block (duration/views buckets + top zones/tags + raw table + export)
+    const sample = Array.isArray(report.feedSample) && report.feedSample.length ? report.feedSample : (report.records || []);
+    if (sample.length) {
+      const diag = analyzeFeedDiagnostics(sample, state.settings.watchTimeShield);
+      const blockedTokens = getActiveBlockedTagTokens();
+      const diagBox = element("div", undefined, "diag-box");
+
+      const diagHead = element("div", undefined, "row between");
+      const diagTitle = element("div", undefined, "row");
+      diagTitle.append(
+        element("strong", "推荐流特征反推诊断"),
+        element("span", `采样 ${diag.total} 条`, "pill neutral"),
+        element("span", `0ms 预拦 ${diag.preFiltered}`, diag.preFiltered ? "pill" : "pill neutral"),
+        element("span", `时长套利特征 ${diag.exploitHits}`, diag.exploitHits ? "pill block" : "pill neutral")
+      );
+      const exportDiagBtn = element("button", "导出本页诊断 JSON", "small-btn");
+      exportDiagBtn.type = "button";
+      exportDiagBtn.addEventListener("click", () => {
+        const payload = {
+          exportedAt: new Date().toISOString(),
+          scope: report.scope,
+          url: report.url,
+          summary: diag,
+          items: sample
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `feedsieve-diag-${report.scope || "feed"}-${Date.now()}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showNotice(`已导出本页 ${sample.length} 条推荐流特征诊断 JSON。`);
+      });
+      diagHead.append(diagTitle, exportDiagBtn);
+      diagBox.append(diagHead);
+
+      const grid = element("div", undefined, "diag-grid");
+      const makeDistCard = (titleText, buckets) => {
+        const c = element("div", undefined, "diag-card");
+        c.append(element("div", titleText, "diag-card-title"));
+        const maxTotal = Math.max(1, ...buckets.map(b => b.total));
+        for (const b of buckets) {
+          const r = element("div", undefined, "diag-bar-row");
+          const lbl = element("span", b.label, "diag-bar-label");
+          const track = element("div", undefined, "diag-bar-track");
+          const totalFill = element("div", undefined, "diag-bar-total");
+          totalFill.style.width = `${Math.round((b.total / maxTotal) * 100)}%`;
+          const blockFill = element("div", undefined, "diag-bar-blocked");
+          blockFill.style.width = `${Math.round((b.blocked / maxTotal) * 100)}%`;
+          track.append(totalFill, blockFill);
+          const stat = element("span", `${b.total}条（拦${b.blocked}）`, "diag-bar-stat tabular");
+          r.append(lbl, track, stat);
+          c.append(r);
+        }
+        return c;
+      };
+      grid.append(
+        makeDistCard("时长分布（灰=总数 / 红=已拦）", diag.durBuckets),
+        makeDistCard("播放量分布（冷启低播占比）", diag.viewBuckets)
+      );
+      diagBox.append(grid);
+
+      if (diag.topZones.length || diag.topTags.length) {
+        const pollCard = element("div", undefined, "diag-card");
+        pollCard.append(element("div", "本页高频分区与标签（点击可一键屏蔽/取消）", "diag-card-title"));
+        const chipRow = element("div", undefined, "zone-chip-grid");
+        for (const z of diag.topZones.slice(0, 8)) {
+          const active = blockedTokens.has(canonicalZoneToken(z.name));
+          const btn = element("button", `${active ? "✓ " : "+ "}分区:${z.name} (${z.total})`, `zone-chip${active ? " blocked" : ""}`);
+          btn.type = "button";
+          bindAction(btn, () => toggleQuickZoneOrTag(z.name, true));
+          chipRow.append(btn);
+        }
+        for (const t of diag.topTags.slice(0, 12)) {
+          const active = blockedTokens.has(canonicalZoneToken(t.name));
+          const btn = element("button", `${active ? "✓ " : "+ "}#${t.name} (${t.total})`, `zone-chip${active ? " blocked" : ""}`);
+          btn.type = "button";
+          bindAction(btn, () => toggleQuickZoneOrTag(t.name, false));
+          chipRow.append(btn);
+        }
+        pollCard.append(chipRow);
+        diagBox.append(pollCard);
+      } else {
+        diagBox.append(element("p", `提示：本页 ${diag.missingTname}/${diag.total} 条卡片在首页 JSON 中未自带分区字段；开启标签/分区规则后将并发补全。`, "muted small"));
+      }
+
+      // Raw feature inspection table (collapsible)
+      const rawDetails = element("details", undefined, "diag-raw-details");
+      rawDetails.append(element("summary", `查看逐条原始推荐特征表（共 ${sample.length} 条，含保留与拦截）`));
+      const tableWrap = element("div", undefined, "diag-table-wrap");
+      const table = element("table", undefined, "diag-table");
+      table.innerHTML = "<thead><tr><th>状态</th><th>标题 / UP</th><th>时长</th><th>播放</th><th>弹幕 / 率</th><th>点赞率</th><th>分区 / 标签</th><th>判定依据</th></tr></thead>";
+      const tbody = element("tbody");
+      const fmtSec = sec => {
+        if (!Number.isFinite(sec)) return "—";
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        const s = Math.floor(sec % 60);
+        return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+      };
+      const fmtV = n => !Number.isFinite(n) ? "—" : n >= 1e4 ? `${(n / 1e4).toFixed(1)}万` : String(n);
+      for (const it of sample.slice(0, 60)) {
+        const tr = element("tr");
+        const badge = it.action === "block"
+          ? element("span", it.source === "network" ? "0ms拦" : "DOM拦", "pill block")
+          : it.action === "allow"
+            ? element("span", "放行", "pill allow")
+            : element("span", "保留", "pill neutral");
+        const td0 = element("td");
+        td0.append(badge);
+        const td1 = element("td");
+        td1.append(
+          element("div", (it.title || it.videoId || "").slice(0, 42), "diag-title-cell"),
+          element("div", `${it.authorName || "—"}${it.isFollowed ? " · 已关注" : ""}`, "muted small")
+        );
+        const td2 = element("td", fmtSec(it.duration), "tabular");
+        const td3 = element("td", fmtV(it.views), "tabular");
+        const dmRate = Number.isFinite(it.views) && it.views > 0 && Number.isFinite(it.danmaku)
+          ? `${((it.danmaku / it.views) * 100).toFixed(2)}%`
+          : "—";
+        const td4 = element("td", Number.isFinite(it.danmaku) ? `${it.danmaku} (${dmRate})` : "—", "tabular");
+        const likeRate = Number.isFinite(it.views) && it.views > 0 && Number.isFinite(it.likes)
+          ? `${((it.likes / it.views) * 100).toFixed(2)}%`
+          : "—";
+        const tdLike = element("td", likeRate, "tabular");
+        const td5 = element("td", [it.tname, ...(it.tags || []).slice(0, 3)].filter(Boolean).join(" · ") || "—");
+        const td6 = element("td", it.reason || (it.rcmdReason ? `推荐:${it.rcmdReason}` : "—"), "muted small");
+        tr.append(td0, td1, td2, td3, td4, tdLike, td5, td6);
+        tbody.append(tr);
+      }
+      table.append(tbody);
+      tableWrap.append(table);
+      rawDetails.append(tableWrap);
+      diagBox.append(rawDetails);
+      panel.append(diagBox);
+    }
+
     if (!report.records?.length) {
       panel.append(element("p", "本页暂无拦截项。", "muted small"));
       return panel;
@@ -927,6 +1226,14 @@ function renderActivity() {
           element("p", `${rec.authorName ? `UP：${rec.authorName} · ` : ""}${rec.reason}`, "muted small")
         );
         const btns = element("div", undefined, "row");
+        const rescueBtn = element("button", "误杀纠正", "small-btn ghost");
+        rescueBtn.type = "button";
+        bindAction(rescueBtn, async () => {
+          const res = await request("TRAIN_LEARNER", { item: rec, label: -1, feedbackSent: false });
+          if (res?.state) setState(res.state);
+          showNotice("已向本地自学习模型记录一条保留纠正样本。");
+        });
+        btns.append(rescueBtn);
         if (rec.videoId) {
           const allowVid = element("button", "放行此内容", "small-btn");
           allowVid.type = "button";

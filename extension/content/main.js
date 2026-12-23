@@ -123,10 +123,23 @@ const renderer = createRenderer(
       if (current) return menus.quickBlockAuthor(current);
       view.notify("这条推荐已变化，请刷新后重试。");
     },
+    quickDislike: item => {
+      const current = readCurrentItem(item.card);
+      if (current) return menus.quickDislikeSimilar(current, false);
+      view.notify("这条推荐已变化，请刷新后重试。");
+    },
     quickKeyword: item => {
       const current = readCurrentItem(item.card);
       if (current) menus.openKeywordSubmenu(current, false);
       else view.notify("这条推荐已变化，请刷新后重试。");
+    },
+    rescueFeedback: item => {
+      void request("TRAIN_LEARNER", { item: videoSnapshot(item), label: -1, feedbackSent: false })
+        .then(res => {
+          if (res?.state) setState(res.state);
+          view.notify("已放行并向本地自学习模型记录正样本纠正。");
+        })
+        .catch(() => {});
     }
   },
   temporaryAllowed,
@@ -202,9 +215,27 @@ const runtime = createPageRuntime({
       stats: lastStats,
       records: [
         ...items.flatMap((item, index) => (results[index].action === "block"
-          ? [{ ...videoSnapshot(item), ...results[index] }]
+          ? [{ ...videoSnapshot(item), ...results[index], source: "dom" }]
           : [])),
-        ...preFilteredItems.slice(0, 60)
+        ...preFilteredItems.slice(0, 60).map(entry => ({ ...entry, action: "block", source: "network" }))
+      ],
+      feedSample: [
+        ...items.slice(0, 60).map((item, index) => ({
+          ...videoSnapshot(item),
+          action: results[index]?.action || "keep",
+          ruleId: results[index]?.ruleId || "",
+          ruleName: results[index]?.ruleName || "",
+          reason: results[index]?.reason || "",
+          source: "dom"
+        })),
+        ...preFilteredItems.slice(0, 60).map(entry => ({
+          ...videoSnapshot(entry),
+          action: "block",
+          ruleId: entry.ruleId || "net-prefilter",
+          ruleName: entry.ruleName || "网络层预过滤",
+          reason: entry.reason || "",
+          source: "network"
+        }))
       ]
     };
   },
@@ -215,6 +246,8 @@ const runtime = createPageRuntime({
       blocked: report.blocked,
       preFiltered: report.preFiltered,
       scope: report.scope,
+      sampleCount: report.feedSample.length,
+      metaCount: report.feedSample.filter(x => x.tname || x.tags?.length).length,
       ids: report.records.map(r => `${r.videoId}:${r.ruleId}`)
     });
     if (signature !== lastReport) {

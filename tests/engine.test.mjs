@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { defaultState, validateRule, validateState } from "../extension/core/model.js";
-import { compileRuleset, evaluateFeedDetailed, evaluateFeed, explainItem, needsMetadata } from "../extension/core/engine.js";
+import { compileRuleset, evaluateFeedDetailed, evaluateFeed, explainItem, needsMetadata, analyzeFeedDiagnostics, trainLearner, summarizeLearnedFeatures } from "../extension/core/engine.js";
 import { trialState, compareFeed } from "../extension/core/trial.js";
 
 let passed = 0;
@@ -334,6 +334,120 @@ test("GPT 审查回归：tagsReady=true 仍补查缺失分区 + 97字长标题�
   ], defaultState());
   assert.equal(matchRes[0].action, "block");
   assert.equal(matchRes[0].ruleId, "system-promotion:match");
+});
+
+test("方案1·时长套利反制引擎：无任何标题/标签规则时纯靠统计指纹拦下真实截图 15/16 垃圾且 13/13 正常视频零误杀", () => {
+  // ZERO custom/preset rules — test ONLY watchTimeShield!
+  const pureShieldState = makeState([], {
+    watchTimeShield: { enabled: true, preset: "balanced" }
+  });
+
+  // 15 real watch-time exploit videos with completely stripped/arbitrary titles!
+  const exploitItems = [
+    { key: "e1", site: "bilibili", scope: "home", videoId: "BV9100000001", title: "随便起个完全不像歌单的标题1", duration: 2600, views: 3446, danmaku: 31 },
+    { key: "e2", site: "bilibili", scope: "home", videoId: "BV9100000002", title: "随便起个完全不像歌单的标题2", duration: 2153, views: 8920, danmaku: 1 },
+    { key: "e3", site: "bilibili", scope: "home", videoId: "BV9100000003", title: "随便起个完全不像歌单的标题3", duration: 1986, views: 44000, danmaku: 175 },
+    { key: "e4", site: "bilibili", scope: "home", videoId: "BV9100000004", title: "随便起个完全不像歌单的标题4", duration: 1989, views: 2607, danmaku: 25 },
+    { key: "e5", site: "bilibili", scope: "home", videoId: "BV9100000005", title: "随便起个完全不像歌单的标题5", duration: 1900, views: 4104, danmaku: 14 },
+    { key: "e6", site: "bilibili", scope: "home", videoId: "BV9100000006", title: "随便起个完全不像歌单的标题6", duration: 2249, views: 1446, danmaku: 0 },
+    { key: "e7", site: "bilibili", scope: "home", videoId: "BV9100000007", title: "高播极低弹幕挂机歌单", duration: 2098, views: 100000, danmaku: 6 },
+    { key: "e8", site: "bilibili", scope: "home", videoId: "BV9100000008", title: "随便起个标题8", duration: 2465, views: 5095, danmaku: 79 },
+    { key: "e9", site: "bilibili", scope: "home", videoId: "BV9100000009", title: "随便起个标题9", duration: 2888, views: 2762, danmaku: 64 },
+    { key: "e10", site: "bilibili", scope: "home", videoId: "BV9100000010", title: "随便起个标题10", duration: 2183, views: 11000, danmaku: 78 },
+    { key: "e11", site: "bilibili", scope: "home", videoId: "BV9100000011", title: "随便起个标题11", duration: 2660, views: 6217, danmaku: 83 },
+    { key: "e12", site: "bilibili", scope: "home", videoId: "BV9100000012", title: "五小时无前缀漫剧", duration: 19570, views: 3236, danmaku: 11 },
+    { key: "e13", site: "bilibili", scope: "home", videoId: "BV9100000013", title: "四小时无前缀漫剧", duration: 14658, views: 539, danmaku: 9 },
+    { key: "e14", site: "bilibili", scope: "home", videoId: "BV9100000014", title: "四小时半漫剧", duration: 16280, views: 15000, danmaku: 92 },
+    { key: "e15", site: "bilibili", scope: "home", videoId: "BV9100000015", title: "九小时漫剧", duration: 33432, views: 5397, danmaku: 68 }
+  ];
+  const exploitRes = evaluateFeed(exploitItems, pureShieldState);
+  exploitItems.forEach((it, i) => {
+    assert.equal(exploitRes[i].action, "block", `时长套利反制应拦截 #${i + 1}`);
+    assert.equal(exploitRes[i].ruleId, "system-watchtime-shield");
+  });
+
+  // Normal videos + followed UP + course + search page MUST ALL BE KEPT!
+  const protectedItems = [
+    { key: "ok1", site: "bilibili", scope: "home", videoId: "BV9200000001", title: "扮演小镇快递员《快递员汤姆》", duration: 5512, views: 1230000, danmaku: 1586 },
+    { key: "ok2", site: "bilibili", scope: "home", videoId: "BV9200000002", title: "【解说员】这集好吃", duration: 1347, views: 712000, danmaku: 2742 },
+    { key: "ok3", site: "bilibili", scope: "home", videoId: "BV9200000003", title: "红警山顶之巅有座铁塔！", duration: 772, views: 342000, danmaku: 830 },
+    { key: "ok4", site: "bilibili", scope: "home", videoId: "BV9200000004", title: "波比vs老黑对线教学", duration: 344, views: 19000, danmaku: 32 },
+    { key: "ok5", site: "bilibili", scope: "home", videoId: "BV9200000005", title: "已关注 UP 的长视频", duration: 2800, views: 1200, danmaku: 5, isFollowed: true },
+    { key: "ok6", site: "bilibili", scope: "home", videoId: "BV9200000006", title: "MIT 分布式系统公开课 第3讲", duration: 3600, views: 4500, danmaku: 12 },
+    { key: "ok7", site: "bilibili", scope: "search", videoId: "BV9200000007", title: "主动搜索的长视频", duration: 2800, views: 1200, danmaku: 3 }
+  ];
+  const okRes = evaluateFeed(protectedItems, pureShieldState);
+  protectedItems.forEach((it, i) => {
+    assert.equal(okRes[i].action, "keep", `不应误杀正常/受保护视频：${it.title} (${okRes[i].reason})`);
+  });
+
+  // Diagnostics summary accurately tallies buckets & exploit counts
+  const combined = [
+    ...exploitItems.map((it, i) => ({ ...it, ...exploitRes[i], source: "network" })),
+    ...protectedItems.map((it, i) => ({ ...it, ...okRes[i], source: "dom", tname: "单机游戏", tags: ["红警"] }))
+  ];
+  const diag = analyzeFeedDiagnostics(combined, pureShieldState.settings.watchTimeShield);
+  assert.equal(diag.total, 22);
+  assert.equal(diag.blocked, 15);
+  assert.equal(diag.preFiltered, 15);
+  assert.equal(diag.exploitHits, 15);
+  assert.equal(diag.topZones[0].name, "单机游戏");
+});
+
+test("方案3·本地多特征在线自学习模型：标记 3 条后自动泛化拦截陌生同类，误杀纠正立刻回调且不误伤已关注/搜索", () => {
+  // Start with ZERO rules and watchTimeShield OFF to isolate the local online learner!
+  let state = makeState([], {
+    watchTimeShield: { enabled: false },
+    learner: { enabled: true, threshold: 0.75, minBlockSamples: 3 }
+  });
+
+  // Train 3 completely different-title music/playlist videos (+1 block) and 2 normal gaming videos (-1 keep)
+  const trainBlocks = [
+    { title: "深夜微风吹过耳畔", authorName: "清风歌单", duration: 2200, views: 8500, danmaku: 4, tname: "音乐综合", tags: ["歌单", "伤感"] },
+    { title: "雨夜独行治愈时光", authorName: "蓝调音乐", duration: 2500, views: 6200, danmaku: 2, tname: "音乐综合", tags: ["歌单", "深夜"] },
+    { title: "冬天听这些太舒服了", authorName: "浅唱BGM", duration: 1950, views: 9800, danmaku: 5, tname: "音乐综合", tags: ["歌单", "华语"] }
+  ];
+  const trainKeeps = [
+    { title: "红警冰天雪地极限翻盘教学", authorName: "红警高手", duration: 780, views: 350000, danmaku: 920, tname: "单机游戏", tags: ["红警", "攻略"] },
+    { title: "PVZ 杂交版无尽模式实况", authorName: "植物玩家", duration: 1120, views: 210000, danmaku: 610, tname: "单机游戏", tags: ["植物大战僵尸", "实况"] }
+  ];
+
+  let model = state.settings.learner;
+  for (const b of trainBlocks) model = trainLearner(model, b, 1, { incrementFeedback: true });
+  for (const k of trainKeeps) model = trainLearner(model, k, -1);
+  assert.equal(model.blockCount, 3);
+  assert.equal(model.keepCount, 2);
+  assert.equal(model.feedbackSent, 3);
+
+  const summary = summarizeLearnedFeatures(model, 5);
+  assert.ok(summary.blockFeatures.some(f => f.feature === "tag:歌单" || f.feature === "zone:音乐综合"));
+  assert.ok(summary.keepFeatures.some(f => f.feature === "zone:单机游戏"));
+
+  state = makeState([], { watchTimeShield: { enabled: false }, learner: model });
+
+  // Unseen 4th songlist with brand-new title & brand-new UP -> MUST BE BLOCKED by learner!
+  const evalRes = evaluateFeed([
+    { key: "u1", site: "bilibili", scope: "home", videoId: "BV9500000001", title: "陌生新标题完全没见过", authorName: "新矩阵号", duration: 2300, views: 7100, danmaku: 3, tname: "音乐综合", tags: ["歌单", "翻唱"] },
+    { key: "u2", site: "bilibili", scope: "home", videoId: "BV9500000002", title: "红警新地图坦克大战", authorName: "新游戏UP", duration: 840, views: 280000, danmaku: 750, tname: "单机游戏", tags: ["红警"] },
+    { key: "u3", site: "bilibili", scope: "home", videoId: "BV9500000003", title: "关注UP发的长音乐", authorName: "挚爱UP", duration: 2300, views: 7100, danmaku: 3, tname: "音乐综合", tags: ["歌单"], isFollowed: true },
+    { key: "u4", site: "bilibili", scope: "search", videoId: "BV9500000004", title: "搜索页的歌单", authorName: "某UP", duration: 2300, views: 7100, danmaku: 3, tname: "音乐综合", tags: ["歌单"] }
+  ], state);
+
+  assert.equal(evalRes[0].action, "block");
+  assert.equal(evalRes[0].ruleId, "system-learner");
+  assert.match(evalRes[0].reason, /本地自学习模型/);
+  assert.equal(evalRes[1].action, "keep");
+  assert.equal(evalRes[2].action, "keep");
+  assert.equal(evalRes[3].action, "keep");
+
+  // Active trained learner with strong tag/zone weights MUST auto-queue metadataCandidates even with 0 manual tag rules!
+  const pendingLearnerDet = evaluateFeedDetailed([
+    { key: "u5", site: "bilibili", scope: "home", videoId: "BV9500000005", title: "未知标签普通长视频", duration: 900, views: 80000, danmaku: 300, tname: "", tags: [], tagsReady: false }
+  ], state);
+  assert.equal(pendingLearnerDet.metadataCandidates.length, 1);
+  assert.equal(pendingLearnerDet.metadataCandidates[0].__needTags, true);
+  assert.equal(pendingLearnerDet.metadataCandidates[0].__needZone, true);
+  assert.equal(pendingLearnerDet.hasPartitionRules, true);
 });
 
 console.log(`\n${passed} engine tests passed.`);

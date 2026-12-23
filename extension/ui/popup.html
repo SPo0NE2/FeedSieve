@@ -42,7 +42,7 @@
   <div class="stats">
     <div class="stat">
       <strong id="blocked">—</strong>
-      <span>本页已拦截</span>
+      <span id="blocked-sub">本页已拦截</span>
     </div>
     <div class="stat">
       <strong id="rules">—</strong>
@@ -52,7 +52,18 @@
 
   <div class="popup-scopes">
     <div class="popup-scopes-head">
-      <span>B 站页面生效范围</span>
+      <span>自动防护（装好即用）</span>
+      <span id="popup-learner-badge" class="tabular">学习 0/3</span>
+    </div>
+    <div class="popup-scope-pills" style="grid-template-columns: 1fr 1fr;">
+      <button id="popup-shield-btn" type="button" aria-pressed="true" title="自动挡掉未关注的长歌单和超长漫剧，不影响已关注 UP 和教程">防歌单/漫剧</button>
+      <button id="popup-learner-btn" type="button" aria-pressed="true" title="在卡片点「×厌」累计 3 次后，自动识别并拦截同类内容">越用越懂你</button>
+    </div>
+  </div>
+
+  <div class="popup-scopes">
+    <div class="popup-scopes-head">
+      <span>哪些 B 站页面开启过滤</span>
       <span id="popup-scope-count" class="tabular"></span>
     </div>
     <div id="popup-scope-pills" class="popup-scope-pills"></div>
@@ -60,14 +71,14 @@
 
   <div class="popup-actions">
     <div class="popup-actions-row">
-      <button id="activity" type="button">查看本页拦截与放行</button>
-      <button id="popup-select" type="button" disabled title="在当前 B 站页面进入多选模式">多选</button>
+      <button id="activity" type="button">看看本页拦了什么</button>
+      <button id="popup-select" type="button" disabled title="在当前 B 站页面批量勾选屏蔽">多选</button>
     </div>
-    <button id="manage" type="button" class="primary">打开规则管理</button>
+    <button id="manage" type="button" class="primary">打开设置与新手指引</button>
   </div>
 
-  <p class="hint">点击卡片左上角「滤」快速添加规则，或在右下角查看拦截原因。</p>
-  <footer class="popup-footer">规则仅保存在本机 · FeedSieve</footer>
+  <p class="hint"><strong>怎么用：</strong>悬停视频卡片点 <b>×厌</b> 秒屏蔽（登录时同步反馈 B 站），点 <b>滤</b> 可按 UP、分区或标签屏蔽。</p>
+  <footer class="popup-footer">规则与模型仅保存在本机 · FeedSieve v2.6</footer>
   <div id="notice" hidden role="status"></div>
   <script type="module" src="popup.js"></script>
 </body>

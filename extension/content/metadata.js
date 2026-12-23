@@ -1,5 +1,5 @@
 import { canonicalContentId } from "../core/video.js";
-import { zoneNameFromTid } from "../core/bilibili-zones.js";
+import { resolveZoneName } from "../core/bilibili-zones.js";
 
 const SESSION_META_KEY = "feedsieve:meta:v2";
 const MAX_LOCAL_CACHE = 800;
@@ -306,7 +306,7 @@ export function createMetadataLoader({
               return;
             }
             if (result.code === 0 && result.data) {
-              fetchedTname = String(result.data.tname || zoneNameFromTid(result.data.tid) || "").trim().slice(0, 60);
+              fetchedTname = resolveZoneName(result.data.tname, result.data.tid);
             }
           })
           .catch(error => {
@@ -421,7 +421,7 @@ export function createMetadataLoader({
       for (const entry of items) {
         const id = canonicalContentId(entry?.videoId);
         if (!id) continue;
-        const resolvedTname = String(entry.tname || zoneNameFromTid(entry.tid) || "").trim().slice(0, 60);
+        const resolvedTname = resolveZoneName(entry.tname, entry.tid);
         netCache.set(id, { ...entry, videoId: id, tname: resolvedTname });
         if (resolvedTname && !zoneCache.has(id)) {
           zoneCache.set(id, resolvedTname);
@@ -581,7 +581,7 @@ export function createMetadataLoader({
               .then(r => (r.ok ? r.json() : null))
               .then(json => {
                 if (json?.code === 0 && json.data) {
-                  fetchedTname = String(json.data.tname || zoneNameFromTid(json.data.tid) || "").trim().slice(0, 60);
+                  fetchedTname = resolveZoneName(json.data.tname, json.data.tid);
                   if (fetchedTname) {
                     tname = fetchedTname;
                     zoneCache.set(cid, fetchedTname);

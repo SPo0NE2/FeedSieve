@@ -198,9 +198,11 @@ function extractFresh(card, scope) {
     danmaku,
     likes: null,
     pubdate: null,
+    tid: null,
     tname: "",
     desc: "",
     rcmdReason,
+    isFollowed: Boolean(rcmdReason.includes("已关注") || card.querySelector(".bili-video-card__info--followed")),
     tags: [],
     tagsReady: false
   };
@@ -234,9 +236,11 @@ export function mergeNetworkMetadata(item, netMeta) {
     danmaku: item.danmaku ?? netMeta.danmaku ?? null,
     likes: item.likes ?? netMeta.likes ?? null,
     pubdate: item.pubdate ?? netMeta.pubdate ?? null,
+    tid: item.tid ?? netMeta.tid ?? null,
     tname: item.tname || netMeta.tname || "",
     desc: item.desc || netMeta.desc || "",
     rcmdReason: item.rcmdReason || netMeta.rcmdReason || "",
+    isFollowed: item.isFollowed || netMeta.isFollowed === true,
     isAd: item.isAd || netMeta.isAd === true,
     isVertical: item.isVertical || netMeta.isVertical === true,
     isPromotion: item.isPromotion || netMeta.isPromotion === true,

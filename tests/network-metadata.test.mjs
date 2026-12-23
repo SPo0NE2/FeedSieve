@@ -105,6 +105,7 @@ await test("buildBridgeConfig 仅下发无副作用的 O(1) 硬规则给页面�
   assert.equal(cfg.preFilter, true);
   assert.deepEqual(cfg.blockUids, ["1001"]);
   assert.deepEqual(cfg.allowUids, ["2002"]);
+  assert.equal(cfg.watchTimeShield.enabled, true);
   // Rule with exclude must NOT be pushed to bridge preFilter
   assert.ok(!cfg.blockUids.includes("3003"));
 });

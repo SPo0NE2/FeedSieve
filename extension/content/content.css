@@ -80,6 +80,12 @@
   box-shadow: 0 4px 12px rgba(220, 38, 38, 0.32) !important;
 }
 
+.feedsieve-mini.feedsieve-mini-dislike:hover {
+  background: rgba(217, 119, 6, 0.94) !important;
+  border-color: rgba(253, 230, 138, 0.65) !important;
+  box-shadow: 0 4px 12px rgba(217, 119, 6, 0.34) !important;
+}
+
 .feedsieve-mini.feedsieve-mini-kw:hover {
   background: rgba(13, 122, 107, 0.94) !important;
   border-color: rgba(94, 234, 212, 0.55) !important;

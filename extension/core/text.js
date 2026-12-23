@@ -198,7 +198,7 @@ export function parseDuration(value) {
   }
   const str = String(value ?? "").trim();
   if (!str) return null;
-  const match = str.match(/^(?:(\d+):)?(\d{1,3}):(\d{2})$/u);
+  const match = str.match(/^(?:(\d+):)?(\d{1,5}):(\d{1,2})$/u);
   if (!match) return null;
   const hours = Number(match[1] || 0);
   const minutes = Number(match[2]);
@@ -248,32 +248,43 @@ function parseSimpleCnNumber(raw) {
 export function extractEpisodeMarker(title) {
   const s = normalizePhrase(title);
   if (!s) return "";
+  const parts = [];
 
   // 1. S01E02 style
   const se = s.match(/\bs(\d{1,2})\s*e(\d{1,3})\b/u);
-  if (se) return `s${Number(se[1])}e${Number(se[2])}`;
+  if (se) parts.push(`s${Number(se[1])}e${Number(se[2])}`);
 
   // 2. 第X集/期/章/节/回/话/弹/讲/课/季/部
   const cnEp = s.match(/第\s*([零一二两三四五六七八九十百\d]+)\s*(集|期|章|节|回|话|弹|讲|课|季|部|篇)/u);
-  if (cnEp) return `ep:${cnEp[2]}:${parseSimpleCnNumber(cnEp[1])}`;
+  if (cnEp) parts.push(`ep:${cnEp[2]}:${parseSimpleCnNumber(cnEp[1])}`);
 
   // 3. EP01 / Part 2 / Vol.3 / P1 / #1 / No.2
   const enEp = s.match(/(?:^|[\s【\[\(（\-_·/])(?:(ep|part|vol|no)\.?\s*0*(\d{1,4})|p0*(\d{1,3})(?=[\s】\]\)）\-_·/]|$)|#0*(\d{1,4})(?=\D|$))/u);
   if (enEp) {
     const num = Number(enEp[2] || enEp[3] || enEp[4]);
     const kind = enEp[1] || (enEp[3] ? "p" : "#");
-    return `${kind}:${num}`;
+    parts.push(`${kind}:${num}`);
   }
 
   // 4. 上/中/下/前/后/完结 篇/集/部 or bracketed 【上】/(下)
   const part = s.match(/(?:[【\[\(（]\s*(上|中|下|前篇|中篇|后篇|完结篇|完结)\s*[】\]\)）]|(上集|中集|下集|上篇|中篇|下篇|前篇|后篇|完结篇)(?:$|[\s】\]\)）\-_·/]))/u);
-  if (part) return `part:${(part[1] || part[2]).replace(/[集篇]/gu, "")}`;
+  if (part) parts.push(`part:${(part[1] || part[2]).replace(/[集篇]/gu, "")}`);
 
-  // 5. Trailing bracketed number: (1), （2）, [03]
-  const trailing = s.match(/[\(（\[]\s*0*(\d{1,3})\s*[\)）\]]\s*$/u);
-  if (trailing) return `num:${Number(trailing[1])}`;
+  // 5. Leading bare episode number (e.g. "01《黑神话》...", "02. xxx") & trailing number ("(1)", "】02")
+  const leadNum = s.match(/^\s*0*(\d{1,3})\s*(?=[《【\[（(.\-—、])/u);
+  if (leadNum) parts.push(`lead:${Number(leadNum[1])}`);
+  const trailing = s.match(/(?:[\(（\[]\s*0*(\d{1,3})\s*[\)）\]]|[】\]）)\s]0*(\d{1,3}))\s*$/u);
+  if (trailing) parts.push(`num:${Number(trailing[1] || trailing[2])}`);
 
-  return "";
+  // 6. Calendar date marker (prevents merging daily vlogs/replays like "12月21日" vs "12月22日")
+  const cnDate = s.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/u);
+  if (cnDate) parts.push(`date:${Number(cnDate[1])}-${Number(cnDate[2])}`);
+  else {
+    const isoDate = s.match(/\b20\d{2}[.\-/](\d{1,2})[.\-/](\d{1,2})\b/u);
+    if (isoDate) parts.push(`date:${Number(isoDate[1])}-${Number(isoDate[2])}`);
+  }
+
+  return parts.join("|");
 }
 
 /**

@@ -47,7 +47,33 @@ async function render() {
     ? `当前页面 · B 站${PAGE_SCOPES[scope] || ""}${latency}`
     : scope ? `B 站${PAGE_SCOPES[scope]}（未在范围中启用）` : "当前页面未启用过滤";
   document.querySelector("#blocked").textContent = supported ? String(totalBlocked) : "—";
+  const blockedSub = document.querySelector("#blocked-sub");
+  if (blockedSub) {
+    blockedSub.textContent = supported && (report?.preFiltered || 0) > 0
+      ? `本页拦截（0ms:${report.preFiltered}）`
+      : "本页已拦截";
+  }
   document.querySelector("#rules").textContent = String(state.rules.filter(rule => isRuleActive(rule)).length);
+
+  const shieldOn = state.settings.watchTimeShield?.enabled !== false;
+  const shieldBtn = document.querySelector("#popup-shield-btn");
+  if (shieldBtn) {
+    shieldBtn.classList.toggle("active", shieldOn);
+    shieldBtn.setAttribute("aria-pressed", String(shieldOn));
+  }
+  const lr = state.settings.learner || {};
+  const learnerOn = lr.enabled !== false;
+  const learnerBtn = document.querySelector("#popup-learner-btn");
+  if (learnerBtn) {
+    learnerBtn.classList.toggle("active", learnerOn);
+    learnerBtn.setAttribute("aria-pressed", String(learnerOn));
+  }
+  const learnerBadge = document.querySelector("#popup-learner-badge");
+  if (learnerBadge) {
+    const cnt = lr.blockCount || 0;
+    const minN = lr.minBlockSamples || 3;
+    learnerBadge.textContent = !learnerOn ? "已关闭" : cnt >= minN ? `已学 ${cnt} 条` : `学习 ${cnt}/${minN}`;
+  }
 
   const profiles = document.querySelector("#profile-select");
   profiles.replaceChildren(...state.profiles.map(profile => {
@@ -89,6 +115,14 @@ bindAction(power, async () => {
   await render();
 });
 bindAction(document.querySelector("#manage"), () => request("OPEN_OPTIONS"));
+bindAction(document.querySelector("#popup-shield-btn"), async () => {
+  await request("PATCH_SETTINGS", { patch: { watchTimeShield: { enabled: !(state.settings.watchTimeShield?.enabled !== false) } } });
+  await render();
+});
+bindAction(document.querySelector("#popup-learner-btn"), async () => {
+  await request("PATCH_SETTINGS", { patch: { learner: { enabled: !(state.settings.learner?.enabled !== false) } } });
+  await render();
+});
 document.querySelector("#profile-select").addEventListener("change", async event => {
   event.target.disabled = true;
   try { await request("PROFILE", { operation: "switch", id: event.target.value }); await render(); }

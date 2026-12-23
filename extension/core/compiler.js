@@ -8,7 +8,7 @@ import {
 import { buildSimilarityProfile, profileSimilarity, TEMPLATE_LABELS } from "./similarity.js";
 import { canonicalContentId } from "./video.js";
 import { HEURISTIC_EVALUATORS } from "./heuristics.js";
-import { parentZoneOf, canonicalZoneToken, isKnownBilibiliZone } from "./bilibili-zones.js";
+import { parentZoneOf, canonicalZoneToken, isKnownBilibiliZone, resolveZoneName } from "./bilibili-zones.js";
 
 /**
  * Prepares a feed item ONCE for repeated evaluation across all rules and deduplication.
@@ -90,13 +90,18 @@ export function prepareItem(item, now = Date.now()) {
             if (rawNorm) tagSet.add(rawNorm);
           }
         }
-        if (item.tname) {
-          const zone = canonicalZoneToken(item.tname);
+        const resolvedZone = resolveZoneName(item.tname, item.tid);
+        if (resolvedZone) {
+          const zone = canonicalZoneToken(resolvedZone);
           if (zone) tagSet.add(zone);
+          const rawZone = normalizeTag(resolvedZone);
+          if (rawZone) tagSet.add(rawZone);
+          const parent = parentZoneOf(resolvedZone);
+          if (parent) tagSet.add(parent);
+        }
+        if (item.tname && item.tname !== resolvedZone) {
           const rawZone = normalizeTag(item.tname);
           if (rawZone) tagSet.add(rawZone);
-          const parent = parentZoneOf(item.tname);
-          if (parent) tagSet.add(parent);
         }
       }
       return tagSet;

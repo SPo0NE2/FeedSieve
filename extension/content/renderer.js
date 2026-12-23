@@ -7,7 +7,9 @@ export function createRenderer(
 ) {
   const openCardMenu = typeof actions === "function" ? actions : actions.openCardMenu;
   const quickBlockAuthor = typeof actions === "object" ? actions.quickBlockAuthor : null;
+  const quickDislike = typeof actions === "object" ? actions.quickDislike : null;
   const quickKeyword = typeof actions === "object" ? actions.quickKeyword : null;
+  const rescueFeedback = typeof actions === "object" ? actions.rescueFeedback : null;
 
   const records = new Map();
 
@@ -39,6 +41,10 @@ export function createRenderer(
       const trigger = view.element("button", "滤", "feedsieve-trigger");
       trigger.type = "button";
 
+      const dislikeBtn = view.element("button", "×厌", "feedsieve-mini feedsieve-mini-dislike");
+      dislikeBtn.type = "button";
+      dislikeBtn.title = "一键不想看此类（同步 B 站不感兴趣 + 训练本地模型，支持撤销）";
+
       const blockUpBtn = view.element("button", "×UP", "feedsieve-mini");
       blockUpBtn.type = "button";
       blockUpBtn.title = "一键屏蔽该 UP 主（支持撤销）";
@@ -47,14 +53,21 @@ export function createRenderer(
       kwBtn.type = "button";
       kwBtn.title = "快速按标题分词 / 关键词屏蔽";
 
-      dock.append(trigger, blockUpBtn, kwBtn);
-      record = { root: item.root, card: item.card, item, dock, trigger, blockUpBtn, kwBtn };
+      dock.append(trigger, dislikeBtn, blockUpBtn, kwBtn);
+      record = { root: item.root, card: item.card, item, dock, trigger, dislikeBtn, blockUpBtn, kwBtn };
 
       trigger.addEventListener("click", event => {
         event.preventDefault();
         event.stopPropagation();
         if (selection.active) selection.toggle(record.item);
         else if (event.altKey) selection.start(record.item);
+        else openCardMenu(record.item);
+      });
+
+      dislikeBtn.addEventListener("click", event => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (quickDislike) void quickDislike(record.item);
         else openCardMenu(record.item);
       });
 
@@ -80,6 +93,7 @@ export function createRenderer(
     item.card.classList.toggle("feedsieve-special", item.isPromotion);
     item.root.classList.toggle("feedsieve-selected", selection.active && selection.has(item));
     record.dock.dataset.selecting = String(selection.active);
+    record.dislikeBtn.hidden = item.isPromotion || !item.videoId;
     record.blockUpBtn.hidden = !(item.authorId || item.authorName);
     if (item.authorName) {
       record.blockUpBtn.title = `一键屏蔽 UP 主「${item.authorName}」（支持撤销）`;
@@ -122,6 +136,13 @@ export function createRenderer(
       temporaryAllowed.add(item.key);
       schedule();
     }));
+    if (rescueFeedback) {
+      actionsRow.append(view.button("误杀纠正（放行并教模型）", () => {
+        temporaryAllowed.add(item.key);
+        rescueFeedback(item);
+        schedule();
+      }));
+    }
     explanation.append(actionsRow);
     item.root.append(explanation);
     record.explanation = explanation;

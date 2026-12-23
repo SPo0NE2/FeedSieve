@@ -1,5 +1,7 @@
 import { defaultState, validateState, validateRule, normalizeSettings, MAX_RULES, MAX_TERMS, PROMOTION_CATEGORIES } from "./model.js";
 import { canonicalZoneToken } from "./bilibili-zones.js";
+import { canonicalContentId } from "./video.js";
+import { defaultLearnerModel, trainLearner } from "./learner.js";
 import {
   mergeRules, operateRules, restoreRules, reviseRules,
   restoreRuleRevisions, removeExpiredRules, appendGroupSamples, undoSavedRule, consolidateRules
@@ -33,7 +35,96 @@ const handlers = {
           : state.settings.dedupe,
       metadata: typeof patch.metadata === "object" && patch.metadata !== null
         ? { ...state.settings.metadata, ...patch.metadata }
-        : state.settings.metadata
+        : state.settings.metadata,
+      watchTimeShield: typeof patch.watchTimeShield === "object" && patch.watchTimeShield !== null
+        ? { ...state.settings.watchTimeShield, ...patch.watchTimeShield }
+        : state.settings.watchTimeShield,
+      learner: typeof patch.learner === "object" && patch.learner !== null
+        ? { ...state.settings.learner, ...patch.learner }
+        : state.settings.learner
+    });
+    return { state };
+  },
+  TRAIN_LEARNER: (state, command) => {
+    const label = command.label > 0 ? 1 : -1;
+    const nextLearner = trainLearner(state.settings.learner, command.item, label, {
+      incrementFeedback: command.feedbackSent === true,
+      contrastiveItems: Array.isArray(command.contrastiveItems) ? command.contrastiveItems : []
+    });
+    state.settings = normalizeSettings({
+      ...state.settings,
+      learner: nextLearner
+    });
+    return { state, learner: nextLearner };
+  },
+  RECORD_DISLIKED_VIDEO: (state, command) => {
+    const cid = canonicalContentId(command.videoId || command.item?.videoId || "");
+    const ruleId = "quick-disliked-videos";
+    let addedId = "";
+    if (cid) {
+      const idx = state.rules.findIndex(r => r.id === ruleId);
+      const existing = idx >= 0 ? state.rules[idx] : null;
+      const prevIds = existing?.match?.contentIds ? [...existing.match.contentIds] : [];
+      if (!prevIds.includes(cid)) {
+        prevIds.push(cid);
+        addedId = cid;
+      }
+      // Keep most recent 200 disliked video IDs in ONE tidy consolidated rule
+      const trimmed = prevIds.slice(-200);
+      const nextRule = validateRule({
+        id: ruleId,
+        name: existing?.name || "已标记不想看的内容",
+        enabled: true,
+        action: "block",
+        matchMode: "any",
+        match: { contentIds: trimmed }
+      });
+      if (idx >= 0) state.rules[idx] = nextRule;
+      else if (state.rules.length < MAX_RULES) state.rules.push(nextRule);
+    }
+    const nextLearner = command.item
+      ? trainLearner(state.settings.learner, command.item, 1, {
+          incrementFeedback: command.feedbackSent === true,
+          contrastiveItems: Array.isArray(command.contrastiveItems) ? command.contrastiveItems : []
+        })
+      : state.settings.learner;
+    state.settings = normalizeSettings({
+      ...state.settings,
+      learner: nextLearner
+    });
+    return { state, learner: nextLearner, addedId, ruleId };
+  },
+  UNDO_DISLIKED_VIDEO: (state, command) => {
+    const cid = canonicalContentId(command.videoId || "");
+    const ruleId = command.ruleId || "quick-disliked-videos";
+    if (cid) {
+      const idx = state.rules.findIndex(r => r.id === ruleId);
+      if (idx >= 0) {
+        const existing = state.rules[idx];
+        const filtered = (existing.match?.contentIds || []).filter(id => id !== cid);
+        if (!filtered.length) state.rules.splice(idx, 1);
+        else {
+          state.rules[idx] = validateRule({
+            ...existing,
+            match: { contentIds: filtered }
+          });
+        }
+      }
+    }
+    if (command.item) {
+      state.settings = normalizeSettings({
+        ...state.settings,
+        learner: trainLearner(state.settings.learner, command.item, -1)
+      });
+    }
+    return { state };
+  },
+  RESET_LEARNER: state => {
+    const prev = state.settings.learner || defaultLearnerModel();
+    const fresh = defaultLearnerModel();
+    state.settings = normalizeSettings({
+      ...state.settings,
+      learner: { ...fresh, enabled: prev.enabled, threshold: prev.threshold, feedbackSent: prev.feedbackSent }
     });
     return { state };
   },
@@ -135,7 +226,7 @@ const handlers = {
 
 const stateResponses = new Set([
   "PROFILE", "PATCH_SETTINGS", "SET_PROMOTION_CATEGORY",
-  "SAVE_RULE", "DELETE_RULE", "IMPORT_STATE", "RESET_STATE"
+  "SAVE_RULE", "DELETE_RULE", "IMPORT_STATE", "RESET_STATE", "RESET_LEARNER"
 ]);
 
 export function applyCommand(current, command, now = Date.now()) {

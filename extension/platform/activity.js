@@ -34,9 +34,19 @@ export function createActivity(chrome) {
           } : null,
           records: (Array.isArray(message.records) ? message.records : []).slice(0, 200).map(record => ({
             ...videoSnapshot(record),
+            action: record.action === "allow" || record.action === "keep" ? record.action : "block",
+            source: record.source === "network" ? "network" : "dom",
             ruleId: String(record.ruleId || "").slice(0, 80),
             ruleName: String(record.ruleName || "").slice(0, 100),
             reason: String(record.reason || "").slice(0, 600)
+          })),
+          feedSample: (Array.isArray(message.feedSample) ? message.feedSample : []).slice(0, 120).map(entry => ({
+            ...videoSnapshot(entry),
+            action: ["block", "allow", "keep"].includes(entry.action) ? entry.action : "keep",
+            source: entry.source === "network" ? "network" : "dom",
+            ruleId: String(entry.ruleId || "").slice(0, 80),
+            ruleName: String(entry.ruleName || "").slice(0, 100),
+            reason: String(entry.reason || "").slice(0, 600)
           }))
         };
         await sessions.set({ [`tab:${sender.tab.id}`]: report });

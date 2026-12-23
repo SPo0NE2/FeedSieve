@@ -20,11 +20,11 @@ export const BILIBILI_ZONES = Object.freeze([
       { tid: 29, name: "音乐现场" },
       { tid: 194, name: "电音" },
       { tid: 30, name: "VOCALOID·UTAU" },
-      { tid: 243, name: "音乐教学" },
-      { tid: 244, name: "乐评盘点" },
-      { tid: 265, name: "音乐粉丝饭拍" },
+      { tid: 243, name: "乐评盘点" },
+      { tid: 244, name: "音乐教学" },
+      { tid: 265, name: "AI音乐" },
       { tid: 266, name: "电台" },
-      { tid: 267, name: "AI音乐" }
+      { tid: 267, name: "音乐粉丝饭拍" }
     ]
   },
   {
@@ -52,8 +52,21 @@ export const BILIBILI_ZONES = Object.freeze([
       { tid: 251, name: "三农" },
       { tid: 239, name: "家居房产" },
       { tid: 161, name: "手工" },
-      { tid: 162, name: "绘画" },
-      { tid: 234, name: "运动" }
+      { tid: 162, name: "绘画" }
+    ]
+  },
+  {
+    name: "运动",
+    aliases: ["运动区", "体育"],
+    subs: [
+      { tid: 234, name: "运动" },
+      { tid: 164, name: "健身" },
+      { tid: 235, name: "篮球" },
+      { tid: 236, name: "竞技体育" },
+      { tid: 238, name: "运动综合" },
+      { tid: 249, name: "足球" },
+      { tid: 237, name: "跑步" },
+      { tid: 163, name: "运动文化" }
     ]
   },
   {
@@ -64,7 +77,7 @@ export const BILIBILI_ZONES = Object.freeze([
       { tid: 198, name: "街舞" },
       { tid: 199, name: "明星舞蹈" },
       { tid: 200, name: "国风舞蹈" },
-      { tid: 255, name: "手势·网红舞" },
+      { tid: 255, name: "颜值·网红舞", aliases: ["手势·网红舞"] },
       { tid: 154, name: "舞蹈综合" },
       { tid: 156, name: "舞蹈教程" }
     ]
@@ -96,12 +109,12 @@ export const BILIBILI_ZONES = Object.freeze([
     subs: [
       { tid: 24, name: "MAD·AMV" },
       { tid: 25, name: "MMD·3D" },
-      { tid: 47, name: "短片·手书" },
+      { tid: 47, name: "同人·手书", aliases: ["短片·手书"] },
       { tid: 257, name: "配音" },
       { tid: 210, name: "手办·模玩" },
       { tid: 86, name: "特摄" },
       { tid: 253, name: "动漫杂谈" },
-      { tid: 27, name: "综合" }
+      { tid: 27, name: "动画综合" }
     ]
   },
   {
@@ -168,8 +181,8 @@ export const BILIBILI_ZONES = Object.freeze([
     subs: [
       { tid: 218, name: "喵星人" },
       { tid: 219, name: "汪星人" },
-      { tid: 221, name: "小宠异宠" },
-      { tid: 222, name: "野生动物" },
+      { tid: 221, name: "野生动物" },
+      { tid: 222, name: "小宠异宠" },
       { tid: 220, name: "动物二创" },
       { tid: 75, name: "动物综合" }
     ]
@@ -184,7 +197,8 @@ export const BILIBILI_ZONES = Object.freeze([
       { tid: 248, name: "房车" },
       { tid: 240, name: "摩托车" },
       { tid: 227, name: "购车攻略" },
-      { tid: 176, name: "汽车生活" }
+      { tid: 176, name: "汽车生活" },
+      { tid: 258, name: "汽车知识" }
     ]
   },
   {
@@ -194,7 +208,39 @@ export const BILIBILI_ZONES = Object.freeze([
       { tid: 203, name: "热点" },
       { tid: 204, name: "环球" },
       { tid: 205, name: "社会" },
-      { tid: 206, name: "综合" }
+      { tid: 206, name: "资讯综合" }
+    ]
+  },
+  {
+    name: "番剧国创",
+    aliases: ["番剧", "国创", "动漫"],
+    subs: [
+      { tid: 32, name: "完结动画" },
+      { tid: 33, name: "连载动画" },
+      { tid: 51, name: "资讯番剧" },
+      { tid: 152, name: "官方延伸" },
+      { tid: 153, name: "国产动画" },
+      { tid: 168, name: "国产原创相关" },
+      { tid: 169, name: "布袋戏" },
+      { tid: 170, name: "资讯国创" },
+      { tid: 195, name: "动态漫·广播剧" }
+    ]
+  },
+  {
+    name: "影剧纪录片",
+    aliases: ["电影", "电视剧", "纪录片"],
+    subs: [
+      { tid: 177, name: "纪录片" },
+      { tid: 37, name: "人文·历史纪录片" },
+      { tid: 178, name: "科学·探索·自然", aliases: ["科学探索"] },
+      { tid: 179, name: "军事纪录片" },
+      { tid: 180, name: "社会·美食·旅行" },
+      { tid: 145, name: "欧美电影" },
+      { tid: 146, name: "日本电影" },
+      { tid: 147, name: "华语电影" },
+      { tid: 83, name: "其他国家电影" },
+      { tid: 185, name: "国产剧" },
+      { tid: 187, name: "海外剧" }
     ]
   }
 ]);
@@ -306,11 +352,17 @@ for (const zone of BILIBILI_ZONES) {
   for (const sub of zone.subs) {
     TID_TO_SUB.set(sub.tid, sub.name);
     const normSub = normalizeTag(sub.name);
-    // Avoid mapping ambiguous "综合" (exists in both 动画 & 资讯) to a single parent
     if (sub.name !== "综合") {
       SUB_TO_PARENT.set(normSub, normParent);
     }
     subNorms.push(normSub);
+    for (const subAlias of sub.aliases || []) {
+      const normAlias = normalizeTag(subAlias);
+      if (normAlias) {
+        SUB_TO_PARENT.set(normAlias, normParent);
+        subNorms.push(normAlias);
+      }
+    }
   }
   PARENT_TO_SUBS.set(normParent, subNorms);
 }
@@ -322,6 +374,19 @@ export function zoneNameFromTid(tid) {
   const num = Number(tid);
   if (!Number.isFinite(num) || num <= 0) return "";
   return TID_TO_SUB.get(num) || "";
+}
+
+/**
+ * Resolves the canonical sub-partition name from `(tname, tid)`, automatically filling empty
+ * `tname` and disambiguating bare `"综合"` via official `tid` (27 -> 动画综合, 206 -> 资讯综合).
+ */
+export function resolveZoneName(tname, tid) {
+  const raw = String(tname || "").trim().slice(0, 60);
+  if (!raw || raw === "综合") {
+    const mapped = zoneNameFromTid(tid);
+    if (mapped) return mapped;
+  }
+  return raw;
 }
 
 /**

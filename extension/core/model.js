@@ -3,6 +3,8 @@ import {
   PAGE_SCOPES, DEFAULT_SCOPES, PROMOTION_CATEGORIES, DEFAULT_PROMOTION_CATEGORIES,
   HEURISTICS, TEXT_FIELDS, RULE_ACTIONS, MATCH_MODES
 } from "./catalog.js";
+import { normalizeWatchTimeShield } from "./watch-time-shield.js";
+import { normalizeLearnerModel } from "./learner.js";
 import { cleanText, bound, terms, sampleTitles, validateRegexList, parseRegexEntry } from "./text.js";
 import { canonicalContentId, contentIdFromInput, isContentId, authorIdFromLink } from "./video.js";
 import { migrateV1State } from "./migrate.js";
@@ -398,10 +400,12 @@ export function normalizeSettings(input = {}) {
       ? [...new Set(input.promotionCategories.filter(c => Object.hasOwn(PROMOTION_CATEGORIES, c)))]
       : [...DEFAULT_PROMOTION_CATEGORIES],
     authorQuota: Math.round(bound(input.authorQuota, 0, 0, 100)),
+    watchTimeShield: normalizeWatchTimeShield(input.watchTimeShield),
+    learner: normalizeLearnerModel(input.learner),
     metadata: {
       enabled: metaInput.enabled !== false,
       networkIntercept: metaInput.networkIntercept !== false,
-      preFilterNetwork: metaInput.preFilterNetwork === true,
+      preFilterNetwork: metaInput.preFilterNetwork !== false,
       maxPerPage: Math.round(bound(metaInput.maxPerPage, 80, 10, 200)),
       delayMs: Math.round(bound(metaInput.delayMs, 30, 0, 2000))
     }

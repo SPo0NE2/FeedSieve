@@ -1,8 +1,11 @@
 import { PROMOTION_CATEGORIES } from "../core/catalog.js";
 import { parentZoneOf } from "../core/bilibili-zones.js";
 import { detectTitleTemplates, TEMPLATE_LABELS } from "../core/similarity.js";
+import { scoreWithLearner, formatFeatureLabel } from "../core/learner.js";
 import { buildCardRuleDraft } from "../core/rule-drafts.js";
 import { terms, extractTitleTokens } from "../core/text.js";
+import { videoSnapshot } from "../core/video.js";
+import { triggerNativeDislike } from "./dislike-feedback.js";
 import { request } from "../platform/client.js";
 
 function formatCompact(n) {
@@ -49,10 +52,40 @@ export function createMenus({
       return false;
     }
   }
-  async function saveWithUndo(rule, successMessage, close = true) {
+  function pickContrastiveKept(excludeItem, maxCount = 2) {
+    const allItems = getItems?.() || [];
+    const allResults = getResults?.() || [];
+    const kept = [];
+    for (let i = 0; i < allItems.length && kept.length < maxCount; i += 1) {
+      const candidate = allItems[i];
+      const res = allResults[i];
+      if (!candidate || candidate.isPromotion || candidate.category === "live") continue;
+      if (excludeItem && candidate.videoId && candidate.videoId === excludeItem.videoId) continue;
+      if (res && res.action !== "keep" && res.action !== "allow") continue;
+      kept.push(videoSnapshot(candidate));
+    }
+    return kept;
+  }
+
+  function trainFromItem(item, label, feedbackSent = false) {
+    if (!item || item.isPromotion) return;
+    void request("TRAIN_LEARNER", {
+      item: videoSnapshot(item),
+      label,
+      feedbackSent,
+      contrastiveItems: label > 0 ? pickContrastiveKept(item, 3) : []
+    }).then(res => {
+      if (res?.state) setState(res.state);
+    }).catch(() => {});
+  }
+
+  async function saveWithUndo(rule, successMessage, close = true, feedbackItem = null) {
     const saved = await request("SAVE_RULE_WITH_UNDO", { rule });
     setState(saved.state);
     if (close) view.closeDialog();
+    if (feedbackItem) {
+      trainFromItem(feedbackItem, rule.action === "allow" ? -1 : 1, false);
+    }
     view.notify(successMessage, {
       label: "撤销",
       onClick: async () => {
@@ -72,6 +105,62 @@ export function createMenus({
   }
 
   /**
+   * 0-modal instant "不想看此类" from card hover micro-button (`×厌`) or card menu:
+   * triggers Bilibili native dislike while hover is still active, trains local learner with
+   * in-page contrastive sampling, records video in ONE tidy consolidated rule, and offers Undo.
+   */
+  async function quickDislikeSimilar(item, fromDialog = false) {
+    let dimmedCard = null;
+    try {
+      const fresh = assertCardFresh(item);
+      if (fromDialog) view.closeDialog();
+      // Instant 0ms tactile feedback while native dislike triggers (never hides DOM before click!)
+      if (fresh.card?.style) {
+        dimmedCard = fresh.card;
+        dimmedCard.style.transition = "opacity 90ms ease";
+        dimmedCard.style.opacity = "0.28";
+      }
+      const fb = await triggerNativeDislike(fresh.card);
+      const snap = videoSnapshot(fresh);
+      const res = await request("RECORD_DISLIKED_VIDEO", {
+        videoId: fresh.videoId,
+        item: snap,
+        feedbackSent: fb.sent,
+        contrastiveItems: pickContrastiveKept(fresh, 3)
+      });
+      if (dimmedCard?.style) {
+        dimmedCard.style.opacity = "";
+        dimmedCard.style.transition = "";
+      }
+      if (res?.state) setState(res.state);
+      const cnt = res?.learner?.blockCount || 0;
+      const minN = res?.learner?.minBlockSamples || 3;
+      const learnHint = cnt >= minN
+        ? `本地模型已学习 ${cnt} 条样本并生效`
+        : `本地模型已学习 ${cnt}/${minN} 条样本`;
+      view.notify(`${fb.reason}（${learnHint}）`, {
+        label: "撤销屏蔽",
+        onClick: async () => {
+          const undone = await request("UNDO_DISLIKED_VIDEO", {
+            videoId: res?.addedId || fresh.videoId,
+            ruleId: res?.ruleId,
+            item: snap
+          });
+          if (undone?.state) setState(undone.state);
+          view.notify("已撤销屏蔽并回调本地模型权重。");
+        }
+      });
+    } catch (error) {
+      if (dimmedCard?.style) {
+        dimmedCard.style.opacity = "";
+        dimmedCard.style.transition = "";
+      }
+      if (fromDialog) view.showDialogError(error);
+      else view.notify(error.message || "操作失败，请重试。");
+    }
+  }
+
+  /**
    * 0-modal instant block UP from card hover micro-button, with 1-click undo Toast.
    */
   async function quickBlockAuthor(item) {
@@ -79,7 +168,7 @@ export function createMenus({
       const fresh = assertCardFresh(item);
       if (!fresh.authorId && !fresh.authorName) return;
       const rule = buildCardRuleDraft("author", fresh);
-      await saveWithUndo(rule, `已秒屏蔽 UP 主「${fresh.authorName || fresh.authorId}」。`, false);
+      await saveWithUndo(rule, `已秒屏蔽 UP 主「${fresh.authorName || fresh.authorId}」。`, false, fresh);
     } catch (error) {
       view.notify(error.message || "屏蔽失败，请重试。");
     }
@@ -222,7 +311,20 @@ export function createMenus({
     if (Number.isFinite(item.views)) metaRow.append(view.element("span", `${formatCompact(item.views)} 播放`, "pill neutral"));
     if (item.rcmdReason) metaRow.append(view.element("span", item.rcmdReason, "pill"));
     if (item.category) metaRow.append(view.element("span", PROMOTION_CATEGORIES[item.category] || item.category, "pill"));
+    const learnerPreview = scoreWithLearner(item, state.settings.learner);
+    if (learnerPreview) {
+      metaRow.append(view.element("span", `模型评分 ${Math.round(learnerPreview.prob * 100)}%`, "pill neutral"));
+    }
     if (metaRow.children.length) ctx.append(metaRow);
+    if (learnerPreview?.topPositive?.length) {
+      const featHint = view.element(
+        "p",
+        `模型倾向依据：${learnerPreview.topPositive.map(x => formatFeatureLabel(x.feature)).join(" · ")}`,
+        "muted small"
+      );
+      featHint.style.margin = "6px 0 0";
+      ctx.append(featHint);
+    }
     if (item.tags?.length) {
       const tagLine = view.element("p", `标签：${item.tags.slice(0, 6).join(" · ")}`, "muted small");
       tagLine.style.margin = "8px 0 0";
@@ -230,17 +332,21 @@ export function createMenus({
     }
     view.body.append(ctx);
 
-    view.body.append(view.element("div", "快速屏蔽", "section-label"));
+    view.body.append(view.element("div", "快速屏蔽与画像纠偏", "section-label"));
     const grid = view.element("div", "", "action-grid");
+
+    if (!item.isPromotion && item.videoId) {
+      grid.append(view.button("不想看此类（秒屏蔽 + 反馈 B 站）", () => quickDislikeSimilar(item, true), "primary"));
+    }
 
     if (item.authorId || item.authorName) {
       grid.append(view.button(`屏蔽 UP 主「${(item.authorName || item.authorId).slice(0, 12)}」`, async () => {
         try {
           const fresh = assertCardFresh(item);
           const rule = buildCardRuleDraft("author", fresh);
-          await saveWithUndo(rule, `已屏蔽 UP 主「${fresh.authorName || fresh.authorId}」。`);
+          await saveWithUndo(rule, `已屏蔽 UP 主「${fresh.authorName || fresh.authorId}」。`, true, fresh);
         } catch (error) { view.showDialogError(error); }
-      }, "primary"));
+      }));
 
       if (item.authorName) {
         grid.append(view.button("按 UP 主模式 / 正则屏蔽…", () => openAuthorPatternSubmenu(item)));
@@ -260,7 +366,9 @@ export function createMenus({
             const rule = buildCardRuleDraft("similar", fresh);
             await saveWithUndo(
               rule,
-              tplHint ? `已创建同类标题屏蔽规则（自动识别：${tplHint}）。` : "已创建相似标题屏蔽规则。"
+              tplHint ? `已创建同类标题屏蔽规则（自动识别：${tplHint}）。` : "已创建相似标题屏蔽规则。",
+              true,
+              fresh
             );
           } catch (error) { view.showDialogError(error); }
         }
@@ -342,7 +450,9 @@ export function createMenus({
                 rule,
                 autoEnabled
                   ? `已屏蔽标签「${picked.join("、")}」，并自动开启公开标签补全。`
-                  : `已屏蔽标签「${picked.join("、")}」。`
+                  : `已屏蔽标签「${picked.join("、")}」。`,
+                true,
+                fresh
               );
             } catch (error) { view.showDialogError(error); }
           }, "primary");
@@ -429,7 +539,19 @@ export function createMenus({
         try {
           const fresh = assertCardFresh(item);
           const rule = buildCardRuleDraft("author", fresh, { action: "allow" });
-          await saveWithUndo(rule, `已放行 UP 主「${fresh.authorName || fresh.authorId}」。`);
+          await saveWithUndo(rule, `已放行 UP 主「${fresh.authorName || fresh.authorId}」。`, true, fresh);
+        } catch (error) { view.showDialogError(error); }
+      }));
+    }
+
+    if (!item.isPromotion) {
+      extras.append(view.button("教模型：喜欢此类 (+正样本)", async () => {
+        try {
+          const fresh = assertCardFresh(item);
+          const trained = await request("TRAIN_LEARNER", { item: videoSnapshot(fresh), label: -1, feedbackSent: false });
+          if (trained?.state) setState(trained.state);
+          view.closeDialog();
+          view.notify(`已向本地模型记录偏好样本（已学 ${trained?.learner?.keepCount || 1} 条保留偏好）。`);
         } catch (error) { view.showDialogError(error); }
       }));
     }
@@ -572,16 +694,23 @@ export function createMenus({
               schedule();
               openActivity();
             }),
+            view.button("误杀纠正（教模型）", () => {
+              temporaryAllowed.add(item.key);
+              trainFromItem(item, -1, false);
+              schedule();
+              openActivity();
+              view.notify("已放行并向本地模型记录一条正样本纠正。");
+            }),
             ...(item.videoId ? [view.button("永久放行视频", async () => {
               try {
                 const rule = buildCardRuleDraft("video", item, { action: "allow" });
-                await saveWithUndo(rule, "已添加内容放行规则。");
+                await saveWithUndo(rule, "已添加内容放行规则并纠正本地模型。", true, item);
               } catch (error) { view.showDialogError(error); }
             })] : []),
             ...(item.authorId || item.authorName ? [view.button("放行 UP 主", async () => {
               try {
                 const rule = buildCardRuleDraft("author", item, { action: "allow" });
-                await saveWithUndo(rule, `已放行 UP 主「${item.authorName || item.authorId}」。`);
+                await saveWithUndo(rule, `已放行 UP 主「${item.authorName || item.authorId}」并纠正本地模型。`, true, item);
               } catch (error) { view.showDialogError(error); }
             })] : [])
           );
@@ -609,5 +738,5 @@ export function createMenus({
     }
   }
 
-  return { openCardMenu, openKeywordSubmenu, quickBlockAuthor, openActivity };
+  return { openCardMenu, openKeywordSubmenu, quickBlockAuthor, quickDislikeSimilar, openActivity };
 }

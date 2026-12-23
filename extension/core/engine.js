@@ -1,5 +1,7 @@
 import { PROMOTION_CATEGORIES } from "./catalog.js";
 import { NearDuplicateIndex } from "./similarity.js";
+import { evaluateWatchTimeShield } from "./watch-time-shield.js";
+import { evaluateLearner, learnerMetadataNeeds } from "./learner.js";
 import {
   prepareItem, compileRuleset, evaluateCompiledRule,
   compiledRuleNeedsMetadata, compiledRuleNeedsTags, passesFilters
@@ -8,6 +10,8 @@ import {
 export { normalizeTitle, normalizePhrase, parseDuration, parseCompactNumber, extractEpisodeMarker } from "./text.js";
 export { titleSimilarity, buildSimilarityProfile, detectTitleTemplates, TEMPLATE_LABELS } from "./similarity.js";
 export { musicCompilationEvidence, adPromotionEvidence, clickbaitMarketingEvidence, longRecapSpamEvidence } from "./heuristics.js";
+export { evaluateWatchTimeShield, analyzeFeedDiagnostics, SHIELD_PRESETS } from "./watch-time-shield.js";
+export { extractItemFeatures, scoreWithLearner, evaluateLearner, trainLearner, summarizeLearnedFeatures } from "./learner.js";
 export { compileRuleset, prepareItem } from "./compiler.js";
 
 function findBestBucketMatch(prepared, bucket) {
@@ -221,7 +225,12 @@ export function evaluateFeedDetailed(items, stateOrCompiled, temporaryAllowed = 
   const hasQuotaRules = ruleset.buckets.quota.general.length > 0 || ruleset.buckets.quota.indexedCount > 0;
   const quotaCounts = hasQuotaRules ? new Map() : null;
   const authorCounts = settings.authorQuota > 0 ? new Map() : null;
-  const wantMetadata = Boolean(settings.enabled && settings.metadata?.enabled && (ruleset.hasTagRules || ruleset.hasPartitionRules));
+  const learnerMeta = learnerMetadataNeeds(settings.learner);
+  const wantMetadata = Boolean(
+    settings.enabled
+    && settings.metadata?.enabled
+    && (ruleset.hasTagRules || ruleset.hasPartitionRules || learnerMeta.needTags || learnerMeta.needZone)
+  );
 
   const results = new Array(items.length);
   const metadataCandidates = [];
@@ -276,6 +285,38 @@ export function evaluateFeedDetailed(items, stateOrCompiled, temporaryAllowed = 
         ruleId: `system-promotion:${promoHit}`,
         ruleName: `特殊推荐 · ${PROMOTION_CATEGORIES[promoHit]}`,
         reason: `特殊推荐类型：${PROMOTION_CATEGORIES[promoHit]}`
+      };
+      if (wantMetadata && ruleset.tagAwareAllow.length) {
+        pushMetaCandidate(item, collectMetaRequirement(prepared, ruleset.tagAwareAllow));
+      }
+      continue;
+    }
+
+    // 3b. Statistical Watch-Time Exploit Shield (0-request unfollowed long-duration cold-start / zero-engagement guard)
+    const shieldReason = evaluateWatchTimeShield(prepared.raw, settings.watchTimeShield);
+    if (shieldReason) {
+      blockedCount += 1;
+      results[i] = {
+        action: "block",
+        ruleId: "system-watchtime-shield",
+        ruleName: "时长套利反制",
+        reason: shieldReason
+      };
+      if (wantMetadata && ruleset.tagAwareAllow.length) {
+        pushMetaCandidate(item, collectMetaRequirement(prepared, ruleset.tagAwareAllow));
+      }
+      continue;
+    }
+
+    // 3c. Adaptive Local Online Multi-Feature Learner (Phase 3: generalizes from user's blocks/allows)
+    const learnerReason = evaluateLearner(prepared.raw, settings.learner);
+    if (learnerReason) {
+      blockedCount += 1;
+      results[i] = {
+        action: "block",
+        ruleId: "system-learner",
+        ruleName: "本地自学习模型",
+        reason: learnerReason
       };
       if (wantMetadata && ruleset.tagAwareAllow.length) {
         pushMetaCandidate(item, collectMetaRequirement(prepared, ruleset.tagAwareAllow));
@@ -362,9 +403,16 @@ export function evaluateFeedDetailed(items, stateOrCompiled, temporaryAllowed = 
     if (wantMetadata) {
       const reqAllow = ruleset.tagAwareAllow.length ? collectMetaRequirement(prepared, ruleset.tagAwareAllow) : { needTags: false, needZone: false };
       const reqOther = ruleset.tagAwareOther.length ? collectMetaRequirement(prepared, ruleset.tagAwareOther) : { needTags: false, needZone: false };
+      const learnerEligible = !prepared.isPromotion
+        && !prepared.isLive
+        && prepared.scope !== "search"
+        && !prepared.raw.isFollowed
+        && /^(?:BV[a-zA-Z0-9]{10}|av\d+)$/u.test(prepared.canonicalId);
+      const learnerNeedTags = learnerEligible && learnerMeta.needTags && !prepared.tagsReady;
+      const learnerNeedZone = learnerEligible && learnerMeta.needZone && !prepared.raw.tname;
       pushMetaCandidate(item, {
-        needTags: reqAllow.needTags || reqOther.needTags,
-        needZone: reqAllow.needZone || reqOther.needZone
+        needTags: reqAllow.needTags || reqOther.needTags || learnerNeedTags,
+        needZone: reqAllow.needZone || reqOther.needZone || learnerNeedZone
       });
     }
 
@@ -375,7 +423,7 @@ export function evaluateFeedDetailed(items, stateOrCompiled, temporaryAllowed = 
   return {
     results,
     metadataCandidates,
-    hasPartitionRules: ruleset.hasPartitionRules,
+    hasPartitionRules: ruleset.hasPartitionRules || learnerMeta.needZone,
     stats: {
       elapsedMs: Math.round((t1 - t0) * 100) / 100,
       scannedItems: items.length,
